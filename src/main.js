@@ -18,6 +18,7 @@ import {
 } from './sim/fileImporters.js';
 import { renderGeophysicsStrip } from './ui/geophysicsStrip.js';
 import { evaluateSession, renderDebriefCanvas, exportLogCsv } from './ui/scoring.js';
+import { FaciesInspector } from './ui/faciesInspector.js';
 
 const $ = (sel) => document.querySelector(sel);
 const TUBES_PER_SET = 3;
@@ -40,6 +41,7 @@ const state = {
 };
 
 let coreScene = null;
+let faciesInspector = null;
 let toastTimer = 0;
 
 function toast(msg, bad = false) {
@@ -186,31 +188,41 @@ function initScene() {
       openQuickLog(top, base);
     },
     onSelectInterval: (idx) => {
-      selectIntervalByIndex(idx);
+      // Never jump away from the current 3-tube set when clicking directly on the bench!
+      selectIntervalByIndex(idx, false);
     },
     onClickDepthInRange: (depth) => {
       const idx = state.intervals.findIndex(iv => depth >= iv.top - 0.01 && depth <= iv.base + 0.01);
-      if (idx >= 0) selectIntervalByIndex(idx);
+      if (idx >= 0) selectIntervalByIndex(idx, false);
     },
     onToast: (msg, bad) => toast(msg, bad)
   });
 }
 
-function selectIntervalByIndex(idx) {
+function selectIntervalByIndex(idx, allowSetJump = true) {
   const iv = state.intervals[idx];
   if (!iv) return;
   state.selectedInterval = idx;
-  const mid = (iv.top + iv.base) / 2;
-  const ti = state.dataset.tubes.findIndex(tb => mid >= tb.top - 0.01 && mid <= tb.base + 0.01);
-  if (ti >= 0) {
-    const targetSet = Math.floor(ti / TUBES_PER_SET);
-    if (targetSet !== state.setIndex) {
-      switchSet(targetSet, ti);
-      return;
+
+  // Only jump sets if the interval does NOT already overlap the currently visible 3-tube bench!
+  const vis = visibleTubes();
+  const rTop = vis.length ? vis[0].top : 0;
+  const rBase = vis.length ? vis[vis.length - 1].base : 0;
+  const overlapsBench = vis.length && iv.base > rTop + 0.01 && iv.top < rBase - 0.01;
+
+  if (allowSetJump && !overlapsBench) {
+    const mid = (iv.top + iv.base) / 2;
+    const ti = state.dataset.tubes.findIndex(tb => mid >= tb.top - 0.01 && mid <= tb.base + 0.01);
+    if (ti >= 0) {
+      const targetSet = Math.floor(ti / TUBES_PER_SET);
+      if (targetSet !== state.setIndex) {
+        switchSet(targetSet, ti);
+        return;
+      }
+      state.activeTubeIndex = ti;
+      coreScene.setActiveTube(ti);
+      updateTubeBar();
     }
-    state.activeTubeIndex = ti;
-    coreScene.setActiveTube(ti);
-    updateTubeBar();
   }
   renderIntervalList();
   renderEditor();
@@ -252,24 +264,34 @@ function loadSession(holeId) {
   state.dataset = loadHoleDataset(info, customStore);
   closeQuickLog();
 
-  // Start with a single clean unlogged span across the whole hole so "here-to-here" drags carve out exact intervals effortlessly!
-  state.intervals = [{
-    top: state.dataset.zStart,
-    base: state.dataset.zEnd,
-    code: 'UNLOGGED',
-    qual: '',
-    bitumen: '',
-    desc: ''
-  }];
+  // For the Mock All-Facies Atlas, pre-populate labeled intervals so every facies badge shows on the bench!
+  if (state.dataset.isMockAll) {
+    state.intervals = state.dataset.truth.map(t => ({
+      top: t.top,
+      base: t.base,
+      code: t.code,
+      qual: t.qual || '',
+      bitumen: '',
+      desc: t.desc || ''
+    }));
+  } else {
+    state.intervals = [{
+      top: state.dataset.zStart,
+      base: state.dataset.zEnd,
+      code: 'UNLOGGED',
+      qual: '',
+      bitumen: '',
+      desc: ''
+    }];
+  }
   state.selectedInterval = 0;
 
-  // Sync depth shift controls (both sidebar and clipboard)
   syncShiftControls();
   populateFaciesControls();
   renderFaciesChart();
   rebuildSetJumpDropdown();
   switchSet(state.dataset.initialSetIndex || 0);
-  setTool('cut');
+  setTool(state.dataset.isMockAll ? 'pan' : 'cut');
   toast(`${info.id}: ${state.dataset.tubes.length} tubes (${state.dataset.zStart.toFixed(1)} - ${state.dataset.zEnd.toFixed(1)} m)`);
 }
 
@@ -292,6 +314,15 @@ function switchSet(setIdx, forceActiveTube = null) {
   renderEditor();
   updateHudReadout();
   redrawGeophysics();
+
+  // Pre-warm next and previous 3-tube sets during idle time so Next 3 / Prev 3 is instant!
+  const nextStart = (state.setIndex + 1) * TUBES_PER_SET;
+  const prevStart = Math.max(0, (state.setIndex - 1) * TUBES_PER_SET);
+  const preList = [
+    ...state.dataset.tubes.slice(nextStart, nextStart + TUBES_PER_SET),
+    ...(state.setIndex > 0 ? state.dataset.tubes.slice(prevStart, prevStart + TUBES_PER_SET) : [])
+  ];
+  coreScene.prewarmTubes(state.dataset, preList);
 }
 
 function setTool(tool) {
@@ -615,8 +646,8 @@ async function handleImportedFiles(fileList) {
 }
 
 function openDebrief() {
-  const res = evaluateSession(state.dataset, state.intervals);
-  $('#debriefSub').textContent = `${state.dataset.hole.id} · ${state.dataset.zStart.toFixed(2)} - ${state.dataset.zEnd.toFixed(2)} m · Shift ${res.userShift >= 0 ? '+' : ''}${res.userShift.toFixed(2)}m (Reference ${res.trueShift >= 0 ? '+' : ''}${res.trueShift.toFixed(2)}m)`;
+  const res = evaluateSession(state.dataset, state.intervals, visibleTubes());
+  $('#debriefSub').textContent = `${state.dataset.hole.id} · ${res.z0.toFixed(2)} - ${res.z1.toFixed(2)} m · Shift ${res.userShift >= 0 ? '+' : ''}${res.userShift.toFixed(2)}m (Reference ${res.trueShift >= 0 ? '+' : ''}${res.trueShift.toFixed(2)}m)`;
 
   $('#scoreGrid').innerHTML = `
     <div class="sc-card"><b>${Math.round(res.exactPct * 100)}%</b><span>Exact Facies Match</span></div>
@@ -626,7 +657,7 @@ function openDebrief() {
     <div class="sc-card"><b>${Math.round(res.prepPct * 100)}%</b><span>Cut &amp; 2/3 Slab Prep</span></div>
   `;
 
-  renderDebriefCanvas($('#debriefCanvas'), state.dataset, state.intervals);
+  renderDebriefCanvas($('#debriefCanvas'), state.dataset, state.intervals, res.z0, res.z1);
 
   const list = $('#debriefList');
   list.innerHTML = '';
@@ -661,8 +692,23 @@ function openDebrief() {
   $('#debriefModal').style.display = 'flex';
 }
 
+function setAppView(view) {
+  const isInsp = view === 'inspector';
+  $('#workspace').style.display = isInsp ? 'none' : 'flex';
+  $('#inspectorView').style.display = isInsp ? 'flex' : 'none';
+  document.querySelectorAll('.bench-only').forEach(el => { el.style.display = isInsp ? 'none' : 'flex'; });
+  document.querySelectorAll('#appViewSeg span').forEach(sp => {
+    sp.classList.toggle('on', sp.dataset.view === view);
+  });
+  if (faciesInspector) faciesInspector.setActive(isInsp);
+}
+
 function wireUI() {
   rebuildHoleDropdown();
+
+  document.querySelectorAll('#appViewSeg span').forEach(sp => {
+    sp.addEventListener('click', () => setAppView(sp.dataset.view));
+  });
 
   $('#holeSelect').addEventListener('change', (e) => loadSession(e.target.value));
   $('#setJump').addEventListener('change', (e) => switchSet(parseInt(e.target.value, 10)));
@@ -894,5 +940,6 @@ function wireUI() {
 
 // Boot
 initScene();
+faciesInspector = new FaciesInspector($('#inspectorView'));
 wireUI();
 loadSession(state.holes[0].id);

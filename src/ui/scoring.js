@@ -4,10 +4,21 @@ import { getFaciesMeta, sampleCurveAt } from '../sim/coreRuns.js';
  * Scores the user's logged intervals against the ground-truth geologist core log
  * across the session's depth range [zStart, zEnd].
  */
-export function evaluateSession(dataset, userIntervals) {
+export function evaluateSession(dataset, userIntervals, fallbackTubes = null) {
   const step = 0.05;
-  const z0 = dataset.zStart;
-  const z1 = dataset.zEnd;
+  // Focus evaluation & debrief view on the depth window the user actually logged (or active bench tubes)
+  const loggedIvs = userIntervals.filter(iv => iv.code && iv.code !== 'UNLOGGED');
+  let z0 = dataset.zStart;
+  let z1 = dataset.zEnd;
+  if (loggedIvs.length) {
+    z0 = Math.max(dataset.zStart, Math.min(...loggedIvs.map(iv => iv.top)) - 0.5);
+    z1 = Math.min(dataset.zEnd, Math.max(...loggedIvs.map(iv => iv.base)) + 0.5);
+  } else if (fallbackTubes && fallbackTubes.length) {
+    z0 = fallbackTubes[0].top;
+    z1 = fallbackTubes[fallbackTubes.length - 1].base;
+  }
+  z0 = +z0.toFixed(2);
+  z1 = +z1.toFixed(2);
 
   const findAt = (arr, z) => arr.find(b => z >= b.top - 1e-4 && z < b.base + 1e-4);
 
@@ -90,6 +101,8 @@ export function evaluateSession(dataset, userIntervals) {
   const shiftErrCm = Math.round(Math.abs(userShift - trueShift) * 100);
 
   return {
+    z0,
+    z1,
     totalM: +(totalSamples * step).toFixed(2),
     loggedPct: totalSamples ? loggedSamples / totalSamples : 0,
     exactPct: totalSamples ? exactHits / totalSamples : 0,
@@ -107,7 +120,7 @@ export function evaluateSession(dataset, userIntervals) {
  * Draws a crisp side-by-side comparison canvas inside the Debrief modal:
  * Depth | GR | Rt | Your Log | Geologist Truth
  */
-export function renderDebriefCanvas(canvas, dataset, userIntervals) {
+export function renderDebriefCanvas(canvas, dataset, userIntervals, z0Override = null, z1Override = null) {
   if (!canvas || !dataset) return;
   const W = 310;
   const H = 360;
@@ -123,8 +136,8 @@ export function renderDebriefCanvas(canvas, dataset, userIntervals) {
 
   const headH = 30;
   const bodyH = H - headH - 8;
-  const z0 = dataset.zStart;
-  const z1 = dataset.zEnd;
+  const z0 = z0Override !== null ? z0Override : dataset.zStart;
+  const z1 = z1Override !== null ? z1Override : dataset.zEnd;
   const yOf = (z) => headH + ((z - z0) / (z1 - z0)) * bodyH;
 
   const cols = [42, 108, 174, 240, 306];

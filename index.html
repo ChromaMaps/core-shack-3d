@@ -24,11 +24,15 @@
     </div>
 
     <div class="hdr-controls">
-      <div class="ctrl-group">
+      <div class="seg" id="appViewSeg" title="Switch between the 3-tube Core Bench and the All-Facies Inspector">
+        <span class="on" data-view="bench">Core Bench</span>
+        <span data-view="inspector">Facies Inspector</span>
+      </div>
+      <div class="ctrl-group bench-only">
         <label class="ctrl-label" for="holeSelect">Hole</label>
         <select id="holeSelect" class="hdr-select"></select>
       </div>
-      <div class="ctrl-group">
+      <div class="ctrl-group bench-only">
         <label class="ctrl-label" for="setJump">Tube Set</label>
         <select id="setJump" class="hdr-select set-select" title="Jump to any set of 3 core tubes in the hole"></select>
       </div>
@@ -336,6 +340,46 @@
       </div>
     </div>
   </div>
+
+  <!-- FACIES INSPECTOR VIEW (All-Facies Contact Sheet + Live 3D Specimen Viewer) -->
+  <section id="inspectorView" style="display:none">
+    <div id="fiLeft">
+      <div id="fiCanvasHost"></div>
+      <div id="fiSpecCard">
+        <div class="fi-spec-head">
+          <span class="sw big" id="fiSpecSwatch"></span>
+          <div style="flex:1;min-width:0">
+            <div class="fi-spec-title" id="fiSpecTitle">TCS - Tidal Channel Sand</div>
+            <div class="muted small" id="fiSpecMeta">Middle McMurray · Sand (&lt;10% clay)</div>
+          </div>
+          <button id="fiBtnRoll" class="btn ghost small">Roll 90 deg</button>
+          <button id="fiBtnKnife" class="btn ghost small">Knife Sound</button>
+        </div>
+        <div class="fi-mods">
+          <button id="fiModRich" class="fmod on">Rich Oil Sand</button>
+          <button id="fiModLean" class="fmod">Lean Oil Sand</button>
+          <button id="fiModWater" class="fmod">Water Sat. (W)</button>
+          <button id="fiModInd" class="fmod">Indurated (IND)</button>
+          <button id="fiModSlab" class="fmod on">Clean 2/3 Slab</button>
+        </div>
+        <p class="muted small" id="fiSpecDesc" style="margin:8px 0 0"></p>
+      </div>
+    </div>
+    <div id="fiRight">
+      <div class="fi-toolbar">
+        <div>
+          <h3>All Facies Reference Atlas</h3>
+          <div class="muted small">Click any facies tile to inspect its 3D slabbed core and test its knife sound.</div>
+        </div>
+        <div class="seg" id="fiSchemeSeg">
+          <span class="on" data-k="suncor">Suncor (74)</span>
+          <span data-k="syncrude">Syncrude (48)</span>
+        </div>
+        <input id="fiSearch" type="search" placeholder="Filter facies code, zone, or lithology..." />
+      </div>
+      <div id="fiGrid"></div>
+    </div>
+  </section>
 
   <div id="dropOverlay" style="display:none">
     <div class="drop-box">Drop Weatherford Miniplot PDF, LAS, or OpenGround/gINT Excel/CSV core log</div>

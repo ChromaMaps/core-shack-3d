@@ -84,6 +84,30 @@ export class CoreScene {
     this.particles = [];
     this.chipGeo = new THREE.BoxGeometry(0.0055, 0.0032, 0.0075);
 
+    // Shared static materials & geometries (avoids creating 192+ materials on every tube-set switch!)
+    this.sharedMats = {
+      rail: new THREE.MeshStandardMaterial({ color: 0x50555d, roughness: 0.45, metalness: 0.65 }),
+      pvcBottom: new THREE.MeshStandardMaterial({ color: 0xd7d4cb, roughness: 0.55, metalness: 0.05, side: THREE.DoubleSide }),
+      topCap: new THREE.MeshStandardMaterial({ color: 0x3b6e4c, roughness: 0.5 }),
+      baseCap: new THREE.MeshStandardMaterial({ color: 0xa83c2c, roughness: 0.5 }),
+      seamUncut: new THREE.MeshStandardMaterial({ color: 0xe05232, emissive: 0x5c190a, roughness: 0.5 }),
+      seamCut: new THREE.MeshStandardMaterial({ color: 0x161616, emissive: 0x000000, roughness: 0.6 }),
+      invisible: new THREE.MeshBasicMaterial({ visible: false }),
+      pinShaft: new THREE.MeshStandardMaterial({ color: 0xf4f1ea, metalness: 0.4, roughness: 0.4 }),
+      pinHead: new THREE.MeshStandardMaterial({ color: 0xc15f3c, roughness: 0.3 }),
+      ring: new THREE.MeshBasicMaterial({ color: 0xd97757 })
+    };
+    this.sharedGeos = {
+      seamBox: new THREE.BoxGeometry(1, 0.0055, 0.0055),
+      cap: new THREE.CylinderGeometry(PVC_RADIUS + 0.002, PVC_RADIUS + 0.002, 0.014, 24),
+      led: new THREE.BoxGeometry(0.014, 0.012, 0.11),
+      ring: new THREE.TorusGeometry(CORE_RADIUS + 0.003, 0.0018, 8, 32),
+      pinShaft: new THREE.CylinderGeometry(0.0012, 0.0012, 0.036, 6),
+      pinHead: new THREE.SphereGeometry(0.0048, 10, 10)
+    };
+    this._sharedMatSet = new Set(Object.values(this.sharedMats));
+    this._sharedGeoSet = new Set(Object.values(this.sharedGeos));
+
     this.setupLighting();
     this.setupBench();
     this.setup3DTools();
@@ -340,6 +364,69 @@ export class CoreScene {
     });
   }
 
+  disposeObject3D(root) {
+    root.traverse((obj) => {
+      if (obj.geometry && !this._sharedGeoSet.has(obj.geometry)) obj.geometry.dispose();
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        mats.forEach((m) => {
+          if (this._sharedMatSet.has(m)) return;
+          ['map', 'bumpMap', 'roughnessMap', 'alphaMap'].forEach((k) => {
+            if (m[k] && !m[k].userData?.cached) m[k].dispose();
+          });
+          m.dispose();
+        });
+      }
+    });
+  }
+
+  makeCachedTextures(pack) {
+    const mk = (canvas, isColor = false) => {
+      const t = new THREE.CanvasTexture(canvas);
+      t.flipY = false;
+      t.wrapS = THREE.RepeatWrapping;
+      t.wrapT = THREE.ClampToEdgeWrapping;
+      if (isColor) t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = 4;
+      t.userData.cached = true;
+      return t;
+    };
+    return {
+      geoDiffTex: mk(pack.geoDiff, true),
+      geoBumpTex: mk(pack.geoBump, false),
+      geoRoughTex: mk(pack.geoRough, false),
+      mudDiffTex: mk(pack.mudDiff, true),
+      mudBumpTex: mk(pack.mudBump, false)
+    };
+  }
+
+  prewarmTubes(dataset, tubesList) {
+    if (!dataset || !tubesList || !tubesList.length) return;
+    if (this._prewarmTimer) clearTimeout(this._prewarmTimer);
+    let idx = 0;
+    const step = () => {
+      if (idx >= tubesList.length) return;
+      const t = tubesList[idx++];
+      const key = `${dataset.hole.id}_${t.top.toFixed(2)}_${t.base.toFixed(2)}`;
+      if (!this.textureCache.has(key)) {
+        const pack = generateTubeTextures(dataset, t);
+        this.cacheTexturePack(key, this.makeCachedTextures(pack));
+      }
+      this._prewarmTimer = setTimeout(step, 40);
+    };
+    this._prewarmTimer = setTimeout(step, 120);
+  }
+
+  cacheTexturePack(key, texObj) {
+    if (this.textureCache.size >= 24) {
+      const oldestKey = this.textureCache.keys().next().value;
+      const old = this.textureCache.get(oldestKey);
+      if (old) Object.values(old).forEach(t => t?.dispose?.());
+      this.textureCache.delete(oldestKey);
+    }
+    this.textureCache.set(key, texObj);
+  }
+
   loadTubeSet(dataset, tubesSubset, activeTubeIndex) {
     this.dataset = dataset;
     this.activeTubeIndex = activeTubeIndex;
@@ -347,7 +434,7 @@ export class CoreScene {
 
     while (this.rackGroup.children.length) {
       const obj = this.rackGroup.children.pop();
-      obj.traverse(n => { if (n.geometry) n.geometry.dispose(); });
+      this.disposeObject3D(obj);
     }
     this.slots = [];
 
@@ -370,18 +457,18 @@ export class CoreScene {
 
     const L = tube.length;
     const cacheKey = `${dataset.hole.id}_${tube.top.toFixed(2)}_${tube.base.toFixed(2)}`;
-    let texPack = this.textureCache.get(cacheKey);
-    if (!texPack) {
-      texPack = generateTubeTextures(dataset, tube);
-      this.textureCache.set(cacheKey, texPack);
+    let texObj = this.textureCache.get(cacheKey);
+    if (!texObj) {
+      texObj = this.makeCachedTextures(generateTubeTextures(dataset, tube));
+      this.cacheTexturePack(cacheKey, texObj);
     }
 
     if (!tube.scrapeMask) {
       const mc = document.createElement('canvas');
-      mc.width = 512;
-      mc.height = 256;
+      mc.width = 256;
+      mc.height = 128;
       const mg = mc.getContext('2d', { willReadFrequently: true });
-      mg.fillStyle = '#ffffff';
+      mg.fillStyle = tube.scrapeProgress >= 0.99 ? '#000000' : '#ffffff';
       mg.fillRect(0, 0, mc.width, mc.height);
       tube.scrapeMask = mc;
     }
@@ -389,27 +476,15 @@ export class CoreScene {
       tube.slabProfile = new Float32Array(SLAB_BINS);
     }
 
-    const makeTex = (canvas, isColor = false) => {
-      const t = new THREE.CanvasTexture(canvas);
-      t.flipY = false;
-      t.wrapS = THREE.RepeatWrapping;
-      t.wrapT = THREE.ClampToEdgeWrapping;
-      if (isColor) t.colorSpace = THREE.SRGBColorSpace;
-      t.anisotropy = 8;
-      return t;
-    };
+    const { geoDiffTex, geoBumpTex, geoRoughTex, mudDiffTex, mudBumpTex } = texObj;
+    const scrapeAlphaTex = new THREE.CanvasTexture(tube.scrapeMask);
+    scrapeAlphaTex.flipY = false;
+    scrapeAlphaTex.wrapS = THREE.RepeatWrapping;
+    scrapeAlphaTex.wrapT = THREE.ClampToEdgeWrapping;
 
-    const geoDiffTex = makeTex(texPack.geoDiff, true);
-    const geoBumpTex = makeTex(texPack.geoBump, false);
-    const geoRoughTex = makeTex(texPack.geoRough, false);
-    const mudDiffTex = makeTex(texPack.mudDiff, true);
-    const mudBumpTex = makeTex(texPack.mudBump, false);
-    const scrapeAlphaTex = makeTex(tube.scrapeMask, false);
-
-    // Steel V-cradle rails
-    const railMat = new THREE.MeshStandardMaterial({ color: 0x50555d, roughness: 0.45, metalness: 0.65 });
+    // Steel V-cradle rails (shared material!)
     for (const zOff of [-0.044, 0.044]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(L + 0.06, 0.022, 0.013), railMat);
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(L + 0.06, 0.022, 0.013), this.sharedMats.rail);
       rail.position.set(0, -0.044, zOff);
       rail.castShadow = true;
       rail.receiveShadow = true;
@@ -418,7 +493,7 @@ export class CoreScene {
 
     // Active row indicator bar
     const activeLedMat = new THREE.MeshStandardMaterial({ color: 0x454950, roughness: 0.4 });
-    const ledBar = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.012, 0.11), activeLedMat);
+    const ledBar = new THREE.Mesh(this.sharedGeos.led, activeLedMat);
     ledBar.position.set(-L / 2 - 0.036, -0.044, 0);
     group.add(ledBar);
 
@@ -426,7 +501,7 @@ export class CoreScene {
     const rulerCanvas = generateRulerCanvas(tube);
     const rulerTex = new THREE.CanvasTexture(rulerCanvas);
     rulerTex.colorSpace = THREE.SRGBColorSpace;
-    rulerTex.anisotropy = 8;
+    rulerTex.anisotropy = 4;
     const rulerMesh = new THREE.Mesh(
       new THREE.PlaneGeometry(L, 0.040),
       new THREE.MeshStandardMaterial({ map: rulerTex, roughness: 0.45, metalness: 0.2 })
@@ -436,26 +511,19 @@ export class CoreScene {
     rulerMesh.receiveShadow = true;
     group.add(rulerMesh);
 
-    // Bottom PVC Half-Liner
-    const pvcBottomMat = new THREE.MeshStandardMaterial({
-      color: 0xd7d4cb,
-      roughness: 0.55,
-      metalness: 0.05,
-      side: THREE.DoubleSide
-    });
-    const pvcBottomGeo = new THREE.CylinderGeometry(PVC_RADIUS, PVC_RADIUS, L + 0.012, 40, 1, true, 0, Math.PI);
-    const pvcBottom = new THREE.Mesh(pvcBottomGeo, pvcBottomMat);
+    // Bottom PVC Half-Liner (shared material!)
+    const pvcBottomGeo = new THREE.CylinderGeometry(PVC_RADIUS, PVC_RADIUS, L + 0.012, 32, 1, true, 0, Math.PI);
+    const pvcBottom = new THREE.Mesh(pvcBottomGeo, this.sharedMats.pvcBottom);
     pvcBottom.rotation.z = -Math.PI / 2;
     pvcBottom.receiveShadow = true;
     pvcBottom.castShadow = true;
     group.add(pvcBottom);
 
-    // End caps
-    const capGeo = new THREE.CylinderGeometry(PVC_RADIUS + 0.002, PVC_RADIUS + 0.002, 0.014, 28);
-    const topCap = new THREE.Mesh(capGeo, new THREE.MeshStandardMaterial({ color: 0x3b6e4c, roughness: 0.5 }));
+    // End caps (shared geometry & materials!)
+    const topCap = new THREE.Mesh(this.sharedGeos.cap, this.sharedMats.topCap);
     topCap.rotation.z = -Math.PI / 2;
     topCap.position.x = -L / 2 - 0.008;
-    const baseCap = new THREE.Mesh(capGeo, new THREE.MeshStandardMaterial({ color: 0xa83c2c, roughness: 0.5 }));
+    const baseCap = new THREE.Mesh(this.sharedGeos.cap, this.sharedMats.baseCap);
     baseCap.rotation.z = -Math.PI / 2;
     baseCap.position.x = L / 2 + 0.008;
     group.add(topCap, baseCap);
@@ -532,75 +600,75 @@ export class CoreScene {
       carvableMeshes.push(mudMesh);
     }
 
-    const fullHitGeo = new THREE.CylinderGeometry(MUD_RADIUS + 0.002, MUD_RADIUS + 0.002, L, 24, 1, true);
-    const nrHitMesh = new THREE.Mesh(fullHitGeo, new THREE.MeshBasicMaterial({ visible: false }));
+    const fullHitGeo = new THREE.CylinderGeometry(MUD_RADIUS + 0.002, MUD_RADIUS + 0.002, L, 20, 1, true);
+    const nrHitMesh = new THREE.Mesh(fullHitGeo, this.sharedMats.invisible);
     nrHitMesh.rotation.z = -Math.PI / 2;
     nrHitMesh.userData.slotIdx = slotIdx;
     group.add(nrHitMesh);
 
-    // Top PVC Half-Liner + Cut Seams
+    // Top PVC Half-Liner + Cut Seams (skip building top lid completely if already peeled!)
     const topLidGroup = new THREE.Group();
-    const labelCanvas = generatePvcLabelCanvas(dataset.hole.id, tube);
-    const labelTex = new THREE.CanvasTexture(labelCanvas);
-    labelTex.colorSpace = THREE.SRGBColorSpace;
-    labelTex.anisotropy = 8;
-
-    const pvcTopMat = new THREE.MeshStandardMaterial({
-      map: labelTex,
-      roughness: 0.36,
-      metalness: 0.04,
-      transparent: true,
-      opacity: 0.96,
-      side: THREE.DoubleSide
-    });
-    const pvcTopGeo = new THREE.CylinderGeometry(PVC_RADIUS + 0.0006, PVC_RADIUS + 0.0006, L + 0.008, 40, 1, true, Math.PI, Math.PI);
-    const uvAttr = pvcTopGeo.attributes.uv;
-    for (let i = 0; i < uvAttr.count; i++) {
-      const u = uvAttr.getX(i);
-      const v = uvAttr.getY(i);
-      uvAttr.setXY(i, v, u);
-    }
-    const pvcTopMesh = new THREE.Mesh(pvcTopGeo, pvcTopMat);
-    pvcTopMesh.rotation.z = -Math.PI / 2;
-    pvcTopMesh.castShadow = true;
-    pvcTopMesh.receiveShadow = true;
-    pvcTopMesh.userData.slotIdx = slotIdx;
-    topLidGroup.add(pvcTopMesh);
-
+    let pvcTopMesh = null;
     const seamMeshes = { left: [], right: [] };
     const seamHitMeshes = [];
-    const segW = L / SEAM_SEGMENTS;
 
-    const buildSeam = (side, zPos) => {
-      for (let i = 0; i < SEAM_SEGMENTS; i++) {
-        const isCut = (side === 'left' ? tube.cutSegmentsLeft[i] : tube.cutSegmentsRight[i]) === 1;
-        const m = new THREE.Mesh(
-          new THREE.BoxGeometry(segW * 0.92, 0.0055, 0.0055),
-          new THREE.MeshStandardMaterial({
-            color: isCut ? 0x161616 : 0xe05232,
-            emissive: isCut ? 0x000000 : 0x5c190a,
-            roughness: 0.5
-          })
-        );
-        m.position.set(-L / 2 + (i + 0.5) * segW, 0.002, zPos);
-        topLidGroup.add(m);
-        seamMeshes[side].push(m);
+    if (!tube.lidRemoved) {
+      const labelCanvas = generatePvcLabelCanvas(dataset.hole.id, tube);
+      const labelTex = new THREE.CanvasTexture(labelCanvas);
+      labelTex.colorSpace = THREE.SRGBColorSpace;
+      labelTex.anisotropy = 4;
+
+      const pvcTopMat = new THREE.MeshStandardMaterial({
+        map: labelTex,
+        roughness: 0.36,
+        metalness: 0.04,
+        transparent: true,
+        opacity: 0.96,
+        side: THREE.DoubleSide
+      });
+      const pvcTopGeo = new THREE.CylinderGeometry(PVC_RADIUS + 0.0006, PVC_RADIUS + 0.0006, L + 0.008, 32, 1, true, Math.PI, Math.PI);
+      const uvAttr = pvcTopGeo.attributes.uv;
+      for (let i = 0; i < uvAttr.count; i++) {
+        const u = uvAttr.getX(i);
+        const v = uvAttr.getY(i);
+        uvAttr.setXY(i, v, u);
       }
-      const hitBox = new THREE.Mesh(
-        new THREE.BoxGeometry(L + 0.04, 0.042, 0.044),
-        new THREE.MeshBasicMaterial({ visible: false })
-      );
-      hitBox.position.set(0, 0.006, zPos);
-      hitBox.userData.seamSide = side;
-      hitBox.userData.slotIdx = slotIdx;
-      topLidGroup.add(hitBox);
-      seamHitMeshes.push(hitBox);
-    };
+      pvcTopMesh = new THREE.Mesh(pvcTopGeo, pvcTopMat);
+      pvcTopMesh.rotation.z = -Math.PI / 2;
+      pvcTopMesh.castShadow = true;
+      pvcTopMesh.receiveShadow = true;
+      pvcTopMesh.userData.slotIdx = slotIdx;
+      topLidGroup.add(pvcTopMesh);
 
-    buildSeam('left', PVC_RADIUS + 0.0015);
-    buildSeam('right', -(PVC_RADIUS + 0.0015));
+      const segW = L / SEAM_SEGMENTS;
+      const buildSeam = (side, zPos) => {
+        for (let i = 0; i < SEAM_SEGMENTS; i++) {
+          const isCut = (side === 'left' ? tube.cutSegmentsLeft[i] : tube.cutSegmentsRight[i]) === 1;
+          const m = new THREE.Mesh(
+            this.sharedGeos.seamBox,
+            isCut ? this.sharedMats.seamCut : this.sharedMats.seamUncut
+          );
+          m.scale.set(segW * 0.90, isCut ? 0.5 : 1, isCut ? 0.5 : 1);
+          m.position.set(-L / 2 + (i + 0.5) * segW, 0.002, zPos);
+          topLidGroup.add(m);
+          seamMeshes[side].push(m);
+        }
+        const hitBox = new THREE.Mesh(
+          new THREE.BoxGeometry(L + 0.04, 0.042, 0.044),
+          this.sharedMats.invisible
+        );
+        hitBox.position.set(0, 0.006, zPos);
+        hitBox.userData.seamSide = side;
+        hitBox.userData.slotIdx = slotIdx;
+        topLidGroup.add(hitBox);
+        seamHitMeshes.push(hitBox);
+      };
 
-    if (tube.lidRemoved) topLidGroup.visible = false;
+      buildSeam('left', PVC_RADIUS + 0.0015);
+      buildSeam('right', -(PVC_RADIUS + 0.0015));
+    } else {
+      topLidGroup.visible = false;
+    }
     group.add(topLidGroup);
 
     const slot = {
@@ -629,6 +697,9 @@ export class CoreScene {
   updateSlabGeometry(slot) {
     const prof = slot.tube.slabProfile;
     if (!prof) return;
+    let hasAny = false;
+    for (let i = 0; i < prof.length; i++) { if (prof[i] > 0.001) { hasAny = true; break; } }
+    if (!hasAny) return;
 
     for (const mesh of slot.carvableMeshes) {
       const geom = mesh.geometry;
@@ -725,7 +796,7 @@ export class CoreScene {
   renderContacts(intervals, selectedIndex) {
     while (this.contactGroup.children.length) {
       const c = this.contactGroup.children.pop();
-      if (c.geometry) c.geometry.dispose();
+      this.disposeObject3D(c);
     }
     this.intervalBarMeshes = [];
     if (!this.slots.length || !intervals) return;
@@ -738,23 +809,14 @@ export class CoreScene {
       intervals.forEach((iv, idx) => {
         if (iv.base > tube.top + 0.01 && iv.base < tube.base - 0.01) {
           const x = (iv.base - tube.top) - L / 2;
-          const ring = new THREE.Mesh(
-            new THREE.TorusGeometry(CORE_RADIUS + 0.003, 0.0018, 10, 40),
-            new THREE.MeshBasicMaterial({ color: 0xd97757 })
-          );
+          const ring = new THREE.Mesh(this.sharedGeos.ring, this.sharedMats.ring);
           ring.rotation.y = Math.PI / 2;
           ring.position.set(x, 0, zRow);
           this.contactGroup.add(ring);
 
-          const pin = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.0012, 0.0012, 0.036, 8),
-            new THREE.MeshStandardMaterial({ color: 0xf4f1ea, metalness: 0.4, roughness: 0.4 })
-          );
+          const pin = new THREE.Mesh(this.sharedGeos.pinShaft, this.sharedMats.pinShaft);
           pin.position.set(x, CORE_RADIUS + 0.018, zRow);
-          const head = new THREE.Mesh(
-            new THREE.SphereGeometry(0.0048, 12, 12),
-            new THREE.MeshStandardMaterial({ color: 0xc15f3c, roughness: 0.3 })
-          );
+          const head = new THREE.Mesh(this.sharedGeos.pinHead, this.sharedMats.pinHead);
           head.position.set(x, CORE_RADIUS + 0.037, zRow);
           this.contactGroup.add(pin, head);
         }
@@ -944,7 +1006,8 @@ export class CoreScene {
     const targets = [];
     this.slots.forEach(s => {
       if (!s.tube.lidRemoved && this.tool === 'cut') {
-        targets.push(...s.seamHitMeshes, s.pvcTopMesh);
+        targets.push(...s.seamHitMeshes);
+        if (s.pvcTopMesh) targets.push(s.pvcTopMesh);
       } else {
         targets.push(s.nrHitMesh, ...s.coreHitMeshes);
       }
@@ -997,7 +1060,7 @@ export class CoreScene {
 
     if (!hits.length) {
       const readyTops = this.slots
-        .filter(s => !s.tube.lidRemoved && s.tube.cutLeft >= 0.85 && s.tube.cutRight >= 0.85)
+        .filter(s => !s.tube.lidRemoved && s.pvcTopMesh && s.tube.cutLeft >= 0.85 && s.tube.cutRight >= 0.85)
         .map(s => s.pvcTopMesh);
       const topHits = this.raycaster.intersectObjects(readyTops, false);
       if (topHits.length) {
@@ -1027,15 +1090,15 @@ export class CoreScene {
     const end = prev >= 0 ? Math.max(prev, idx) : idx;
 
     let newlyCut = 0;
+    const segW = L / SEAM_SEGMENTS;
     for (let i = Math.max(0, start - 1); i <= Math.min(SEAM_SEGMENTS - 1, end + 1); i++) {
       if (arr[i] === 0) {
         arr[i] = 1;
         newlyCut++;
         const mesh = slot.seamMeshes[side][i];
         if (mesh) {
-          mesh.material.color.setHex(0x161616);
-          mesh.material.emissive.setHex(0x000000);
-          mesh.scale.set(1, 0.5, 0.5);
+          mesh.material = this.sharedMats.seamCut;
+          mesh.scale.set(segW * 0.90, 0.5, 0.5);
         }
       }
     }
@@ -1059,7 +1122,7 @@ export class CoreScene {
     const hits = this.raycaster.intersectObjects(openMeshes, false);
 
     if (!hits.length) {
-      const closedTops = this.slots.filter(s => !s.tube.lidRemoved).map(s => s.pvcTopMesh);
+      const closedTops = this.slots.filter(s => !s.tube.lidRemoved && s.pvcTopMesh).map(s => s.pvcTopMesh);
       if (this.raycaster.intersectObjects(closedTops, false).length && this.cb.onToast) {
         this.cb.onToast('Cut both PVC seams and peel the lid off this tube first.', true);
       }

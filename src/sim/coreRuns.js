@@ -62,7 +62,28 @@ const HOLE_PRESETS = {
 };
 
 export function getAvailableHoles() {
-  const holes = [];
+  const holes = [
+    {
+      id: 'MOCK-ALL-SUNCOR',
+      scheme: 'suncor',
+      isMockAll: true,
+      label: '[Mock Atlas] All Suncor Facies',
+      minZ: 0,
+      maxZ: SUNCOR_FACIES.length * 0.75,
+      focusZ: 0,
+      simShift: 0
+    },
+    {
+      id: 'MOCK-ALL-SYNCRUDE',
+      scheme: 'syncrude',
+      isMockAll: true,
+      label: '[Mock Atlas] All Syncrude Facies',
+      minZ: 0,
+      maxZ: SYNCRUDE_FACIES.length * 0.75,
+      focusZ: 0,
+      simShift: 0
+    }
+  ];
   for (const id of Object.keys(DEMO_CORE)) {
     if (!EXAMPLES[id]) continue;
     const rawCore = DEMO_CORE[id];
@@ -95,7 +116,7 @@ export function getAvailableHoles() {
     });
   }
   holes.sort((a, b) => {
-    const order = ['FH26-GT0820-MR1-VW', 'FH26-GT0726-MR1', 'FH26-GT0815-MR1-VW', 'FH26-GT0823-MR1-VW'];
+    const order = ['FH26-GT0820-MR1-VW', 'FH26-GT0726-MR1', 'FH26-GT0815-MR1-VW', 'FH26-GT0823-MR1-VW', 'MOCK-ALL-SUNCOR', 'MOCK-ALL-SYNCRUDE'];
     const ia = order.indexOf(a.id);
     const ib = order.indexOf(b.id);
     if (ia >= 0 && ib >= 0) return ia - ib;
@@ -134,9 +155,76 @@ export function buildTubesForRange(zStart, zEnd) {
 }
 
 /**
+ * Builds a complete stratigraphic mock core containing EVERY facies in the chart (0.75 m each, pre-slabbed!).
+ */
+function buildAllFaciesMockDataset(holeInfo) {
+  const list = getFaciesList(holeInfo.scheme);
+  const segLen = 0.75;
+  const truth = list.map((f, i) => {
+    const top = +(i * segLen).toFixed(2);
+    const base = +((i + 1) * segLen).toFixed(2);
+    const legend = f.g === 'S' ? 'ROS' : f.g === 'SH' || f.g === 'MH' ? 'LOS' : f.g === 'C' ? 'CO' : f.g === 'L' ? 'LI' : 'CI';
+    return {
+      top,
+      base,
+      legend,
+      code: f.c,
+      qual: '',
+      rawCode: f.s,
+      desc: `${f.n} (${f.s})\n${f.l || ''}`
+    };
+  });
+  const zStart = 0;
+  const zEnd = +(Math.ceil((list.length * segLen) / 1.5) * 1.5).toFixed(2);
+  const tubes = buildTubesForRange(zStart, zEnd);
+  // Pre-open and 2/3-slab all mock atlas tubes so user can immediately inspect every facies!
+  tubes.forEach(t => {
+    t.cutLeft = 1; t.cutRight = 1;
+    t.cutSegmentsLeft.fill(1); t.cutSegmentsRight.fill(1);
+    t.lidRemoved = true;
+    t.scrapeProgress = 1;
+    t.slabProfile.fill(1);
+  });
+
+  // Synthetic curves matching each facies
+  const step = 0.05;
+  const GRGM = [], DEN = [], NPRS = [], PDPE = [], RTAO = [];
+  for (let z = zStart; z <= zEnd; z = +(z + step).toFixed(3)) {
+    const seg = truth.find(t => z >= t.top && z < t.base);
+    const meta = seg ? getFaciesMeta(seg.code, holeInfo.scheme) : { g: 'S', z: 'MKM' };
+    let gr = 32, den = 2.08, nphi = 0.35, pe = 2.1, rt = 140;
+    if (meta.g === 'C') { gr = 55; den = 1.48; nphi = 0.52; rt = 45; }
+    else if (meta.g === 'L' || meta.z === 'DW') { gr = seg?.code === 'MIC' ? 30 : 65; den = 2.58; nphi = 0.14; pe = 4.6; rt = 65; }
+    else if (meta.g === 'M') { gr = 108; den = 2.24; nphi = 0.42; rt = 8; }
+    else if (meta.g === 'MH') { gr = 78; den = 2.16; nphi = 0.38; rt = 22; }
+    else if (meta.g === 'SH') { gr = 52; den = 2.11; nphi = 0.36; rt = 58; }
+    else if (meta.g === 'T') { gr = 75; den = 2.18; nphi = 0.34; rt = 18; }
+    GRGM.push(gr); DEN.push(den); NPRS.push(nphi); PDPE.push(pe); RTAO.push(rt);
+  }
+
+  return {
+    hole: holeInfo,
+    scheme: holeInfo.scheme,
+    zStart,
+    zEnd,
+    curves: { z0: zStart, step, GRGM, DEN, NPRS, PDPE, RTAO },
+    truth,
+    tubes,
+    initialSetIndex: 0,
+    trueShift: 0,
+    userShift: 0,
+    shiftSimEnabled: false,
+    isMockAll: true
+  };
+}
+
+/**
  * Loads ALL tubes across the entire cored interval (never truncating).
  */
 export function loadHoleDataset(holeInfo, customStore = null) {
+  if (holeInfo.isMockAll) {
+    return buildAllFaciesMockDataset(holeInfo);
+  }
   if (holeInfo.isCustom && customStore) {
     const c = customStore;
     const zStart = +c.fullStart.toFixed(2);
