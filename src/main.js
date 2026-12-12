@@ -5,6 +5,7 @@ import {
   loadHoleDataset,
   getFaciesList,
   getFaciesMeta,
+  getKnifeFaciesReadout,
   draftDescription
 } from './sim/coreRuns.js';
 import { CoreScene } from './sim/CoreScene.js';
@@ -35,6 +36,7 @@ const state = {
   tool: 'cut',
   intervals: [],
   selectedInterval: 0,
+  logFilter: 'set', // 'set' | 'all'
   hoverDepth: null,
   clipboardOpen: false,
   pendingRange: null // { top, base }
@@ -43,6 +45,7 @@ const state = {
 let coreScene = null;
 let faciesInspector = null;
 let toastTimer = 0;
+let knifeTimer = 0;
 
 function toast(msg, bad = false) {
   const el = $('#toast');
@@ -114,11 +117,15 @@ function applyRangeInterval(top, base, code, qual = '', bitumen = '') {
   next.push(newIv);
   next.sort((a, b) => a.top - b.top);
 
-  // Merge adjacent identical unlogged segments
+  // Merge adjacent identical intervals (unlogged OR identical facies+qual+bitumen)
   const clean = [];
   for (const iv of next) {
     const prev = clean[clean.length - 1];
-    if (prev && prev.code === 'UNLOGGED' && iv.code === 'UNLOGGED' && Math.abs(prev.base - iv.top) < 0.02) {
+    if (prev
+      && prev.code === iv.code
+      && (prev.qual || '') === (iv.qual || '')
+      && (prev.bitumen || '') === (iv.bitumen || '')
+      && Math.abs(prev.base - iv.top) < 0.02) {
       prev.base = iv.base;
     } else {
       clean.push(iv);
@@ -126,7 +133,7 @@ function applyRangeInterval(top, base, code, qual = '', bitumen = '') {
   }
 
   state.intervals = clean;
-  state.selectedInterval = state.intervals.findIndex(iv => Math.abs(iv.top - d0) < 0.01 && Math.abs(iv.base - d1) < 0.01);
+  state.selectedInterval = state.intervals.findIndex(iv => d0 >= iv.top - 0.01 && d1 <= iv.base + 0.01);
   if (state.selectedInterval < 0) state.selectedInterval = 0;
 
   closeQuickLog();
@@ -176,10 +183,26 @@ function initScene() {
       updateTubeBar();
       updateHudReadout();
       const t = activeTube();
-      if (t && !t.lidRemoved && t.cutLeft >= 0.85 && t.cutRight >= 0.85 && !t._notifiedCut) {
-        t._notifiedCut = true;
-        toast(`Tube ${t.index + 1} seams cut. Click Peel Lid to open.`);
+      if (t && t.lidRemoved && !t._notifiedOpen) {
+        t._notifiedOpen = true;
+        toast(`Tube ${t.index + 1} opened. Use Scrape to clean the core.`);
       }
+    },
+    onKnifeHit: (depth) => {
+      const info = getKnifeFaciesReadout(state.dataset, depth);
+      const card = $('#knifeCard');
+      card.innerHTML = `
+        <div class="kn-head">
+          <span class="sw" style="background:${info.color}"></span>
+          <span class="kn-title">${info.symbol} - ${info.name}</span>
+          <span class="kn-depth">${info.depth.toFixed(2)} m</span>
+        </div>
+        ${info.zone ? `<div class="kn-zone">${info.zone}</div>` : ''}
+        <div class="kn-note">${info.note}</div>
+      `;
+      card.style.display = 'block';
+      clearTimeout(knifeTimer);
+      knifeTimer = setTimeout(() => { card.style.display = 'none'; }, 6000);
     },
     onRangePreview: (d0, d1) => {
       $('#hudDepth').textContent = `Range: ${d0.toFixed(2)} - ${d1.toFixed(2)} m (${(d1 - d0).toFixed(2)} m)`;
@@ -352,7 +375,7 @@ function updateTubeBar() {
     const donePrep = t.lidRemoved && scrPct >= 75;
     const pill = document.createElement('span');
     pill.className = 'pill' + (donePrep ? ' done' : '') + (isAct ? ' active-slot' : '');
-    pill.textContent = `T${t.index + 1} (${t.top.toFixed(1)}m): ${t.lidRemoved ? `Slab ${scrPct}%` : `Cut ${cutPct}%`}`;
+    pill.textContent = `T${t.index + 1} (${t.top.toFixed(1)}m): ${t.lidRemoved ? `Scraped ${scrPct}%` : `Cut ${cutPct}%`}`;
     pill.addEventListener('click', () => {
       state.activeTubeIndex = t.index;
       coreScene.setActiveTube(t.index);
@@ -362,11 +385,6 @@ function updateTubeBar() {
     });
     slotsBox.appendChild(pill);
   });
-
-  const readySlot = vis.find(t => !t.lidRemoved && t.cutLeft >= 0.85 && t.cutRight >= 0.85);
-  const peelBtn = $('#btnPeelLid');
-  peelBtn.disabled = !readySlot;
-  peelBtn.classList.toggle('ready', !!readySlot);
 }
 
 function updateHudReadout() {
@@ -382,13 +400,12 @@ function updateHudReadout() {
   } else if (state.tool === 'orbit') {
     hint = 'Left-drag to orbit camera · Wheel zooms · Space+drag pans.';
   } else if (state.tool === 'cut') {
-    if (t.lidRemoved) hint = `Tube ${t.index + 1} open. Select Scrape 2/3 to carve the top crust · Space+drag or WASD pans.`;
-    else if (t.cutLeft >= 0.85 && t.cutRight >= 0.85) hint = `Tube ${t.index + 1} seams cut. Click Peel Lid (or click the PVC shell).`;
-    else hint = `Drag along both red seams (Front ${Math.round(t.cutLeft * 100)}% · Back ${Math.round(t.cutRight * 100)}%) · Space+drag / WASD pans.`;
+    if (t.lidRemoved) hint = `Tube ${t.index + 1} open. Select Scrape to clean the core · Space+drag or WASD pans.`;
+    else hint = `Drag along both red seams to cut and open (Front ${Math.round(t.cutLeft * 100)}% · Back ${Math.round(t.cutRight * 100)}%) · Space+drag / WASD pans.`;
   } else if (state.tool === 'scrape') {
-    hint = 'Drag along an open core to carve off the top 1/3 crust · Space+drag or WASD pans.';
+    hint = 'Drag along an open core to scrape off the crust and expose the slab face · Space+drag or WASD pans.';
   } else if (state.tool === 'poke') {
-    hint = 'Click anywhere on the core to strike with the knife and listen to hardness/feel.';
+    hint = 'Click anywhere on an open core with the knife to test sound and identify the facies.';
   } else if (state.tool === 'range') {
     hint = 'Click and drag from depth A to depth B directly on any tube to log that interval.';
   }
@@ -474,9 +491,13 @@ function renderIntervalList() {
   const rTop = vis.length ? vis[0].top : 0;
   const rBase = vis.length ? vis[vis.length - 1].base : 0;
 
+  let shown = 0;
   state.intervals.forEach((iv, idx) => {
-    const meta = getFaciesMeta(iv.code, state.dataset.scheme);
     const onTable = iv.base > rTop + 0.01 && iv.top < rBase - 0.01;
+    if (state.logFilter === 'set' && !onTable) return;
+    shown++;
+
+    const meta = getFaciesMeta(iv.code, state.dataset.scheme);
     const row = document.createElement('div');
     row.className = 'irow' + (idx === state.selectedInterval ? ' on' : '');
     if (!onTable) row.style.opacity = '0.56';
@@ -487,12 +508,16 @@ function renderIntervalList() {
       <span class="d">${iv.top.toFixed(2)}-${iv.base.toFixed(2)}</span>
       <div>
         <div class="t">${label}</div>
-        <div class="s">${iv.desc ? iv.desc.split('\n')[0] : (onTable ? 'Visible on bench' : 'Other tube set')}</div>
+        <div class="s">${iv.desc ? iv.desc.split('\n')[0] : (onTable ? 'On bench' : 'Other tube set')}</div>
       </div>
     `;
     row.addEventListener('click', () => selectIntervalByIndex(idx));
     listEl.appendChild(row);
   });
+
+  if (!shown) {
+    listEl.innerHTML = '<div class="muted small" style="padding:10px">No intervals in this set yet.</div>';
+  }
 }
 
 function renderEditor() {
@@ -636,7 +661,7 @@ function openDebrief() {
     <div class="sc-card"><b>${Math.round(res.exactPct * 100)}%</b><span>Exact Facies Match</span></div>
     <div class="sc-card"><b>${Math.round(res.groupPct * 100)}%</b><span>Clay / Lithology Group</span></div>
     <div class="sc-card"><b>${res.avgContactErrCm !== null ? '+/-' + res.avgContactErrCm + ' cm' : '--'}</b><span>Contact Accuracy</span></div>
-    <div class="sc-card"><b>${Math.round(res.prepPct * 100)}%</b><span>Cut &amp; 2/3 Slab Prep</span></div>
+    <div class="sc-card"><b>${Math.round(res.prepPct * 100)}%</b><span>Cut &amp; Scrape Prep</span></div>
   `;
 
   renderDebriefCanvas($('#debriefCanvas'), state.dataset, state.intervals, res.z0, res.z1);
@@ -750,7 +775,16 @@ function wireUI() {
   $('#btnQuickPrep').addEventListener('click', () => {
     coreScene.quickPrepTube(true);
     setTool('range');
-    toast('All 3 tubes opened and 2/3-slabbed. Drag along any tube with Log Range to log intervals.');
+    toast('All 3 tubes opened and scraped. Drag along any tube with Log Range to log intervals.');
+  });
+
+  // Core Log filter (This Set vs Full Hole)
+  document.querySelectorAll('#logFilterSeg span').forEach(sp => {
+    sp.addEventListener('click', () => {
+      state.logFilter = sp.dataset.f;
+      document.querySelectorAll('#logFilterSeg span').forEach(x => x.classList.toggle('on', x.dataset.f === state.logFilter));
+      renderIntervalList();
+    });
   });
 
   // Zoom controls
@@ -762,14 +796,8 @@ function wireUI() {
   document.querySelectorAll('#toolDock .tool-btn[data-tool]').forEach(btn => {
     btn.addEventListener('click', () => setTool(btn.dataset.tool));
   });
-  $('#btnPeelLid').addEventListener('click', () => {
-    const ready = coreScene.slots.find(s => !s.tube.lidRemoved && s.tube.cutLeft >= 0.85 && s.tube.cutRight >= 0.85);
-    if (ready) {
-      coreScene.peelLid(ready);
-      setTool('scrape');
-    }
-  });
   $('#btnRotateCore').addEventListener('click', () => coreScene.rollCore(Math.PI / 2));
+  $('#knifeCard').addEventListener('click', () => { $('#knifeCard').style.display = 'none'; });
 
   // Sidebar tabs
   document.querySelectorAll('#sideTabs button').forEach(b => {
@@ -800,7 +828,7 @@ function wireUI() {
     const iv = state.intervals[state.selectedInterval];
     if (iv) {
       iv.code = $('#edFacies').value;
-      if (!iv.desc && iv.code !== 'UNLOGGED') iv.desc = draftDescription(iv, state.dataset.scheme);
+      if (iv.code !== 'UNLOGGED') iv.desc = draftDescription(iv, state.dataset.scheme);
     }
     applyEdit();
   });
@@ -881,13 +909,11 @@ function wireUI() {
     const k = e.key.toLowerCase();
     if (k === 'g') toggleClip();
     else if (k === 'r') coreScene.rollCore(Math.PI / 2);
-    else if (k === 'p') {
-      const ready = coreScene.slots.find(s => !s.tube.lidRemoved && s.tube.cutLeft >= 0.85 && s.tube.cutRight >= 0.85);
-      if (ready) { coreScene.peelLid(ready); setTool('scrape'); }
-    } else if (e.key === '[') switchSet(state.setIndex - 1);
+    else if (e.key === '[') switchSet(state.setIndex - 1);
     else if (e.key === ']') switchSet(state.setIndex + 1);
     else if (e.key === 'Escape') {
       $('#debriefModal').style.display = 'none';
+      $('#knifeCard').style.display = 'none';
       closeQuickLog();
       if (state.clipboardOpen) setClipboardOpen(false);
     }

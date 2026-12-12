@@ -1110,7 +1110,12 @@ export class CoreScene {
       const count = (a) => a.reduce((s, v) => s + v, 0) / SEAM_SEGMENTS;
       slot.tube.cutLeft = count(slot.tube.cutSegmentsLeft);
       slot.tube.cutRight = count(slot.tube.cutSegmentsRight);
-      if (this.cb.onTubeChanged) this.cb.onTubeChanged(slot.tube.index);
+      // Automatically peel top PVC half-shell as soon as both seams are sliced!
+      if (!slot.tube.lidRemoved && slot.tube.cutLeft >= 0.85 && slot.tube.cutRight >= 0.85) {
+        this.peelLid(slot);
+      } else if (this.cb.onTubeChanged) {
+        this.cb.onTubeChanged(slot.tube.index);
+      }
     }
   }
 
@@ -1212,7 +1217,6 @@ export class CoreScene {
     const L = slot.tube.length;
     const frac = Math.max(0, Math.min(1, (hit.point.x + L / 2) / L));
     const depth = +(slot.tube.top + frac * L).toFixed(2);
-    // Pure physical response: sound + chips + blade recoil + bitumen/clay stain (no AI hint text!)
     const phys = getKnifePhysicsAt(this.dataset, depth);
     soundEngine.playPoke(phys.sound);
     this.spawnParticles(hit.point, phys.particleColor, phys.particleCount);
@@ -1224,6 +1228,7 @@ export class CoreScene {
       this.knifeBladeMat.color.setHex(0xe2e6eb);
       this.knifeStainTimer = 0;
     }
+    if (this.cb.onKnifeHit) this.cb.onKnifeHit(depth, slot.tube.index);
   }
 
   selectSlot(slot) {

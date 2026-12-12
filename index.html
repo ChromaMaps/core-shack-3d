@@ -79,7 +79,7 @@
             <span>Next 3</span>
             <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
           </button>
-          <button id="btnQuickPrep" class="tbtn ghost" title="Open and 2/3-slab-scrape all 3 tubes on the bench">Prep All 3</button>
+          <button id="btnQuickPrep" class="tbtn ghost" title="Open and scrape all 3 tubes on the bench">Prep All 3</button>
         </div>
 
         <div id="hudReadout">
@@ -128,6 +128,9 @@
         </div>
       </div>
 
+      <!-- Knife Facies Readout Card -->
+      <div id="knifeCard" style="display:none"></div>
+
       <!-- Bottom-left Camera Zoom Controls -->
       <div id="zoomControls">
         <button id="btnZoomIn" class="zbtn" title="Zoom in (Scroll up)">+</button>
@@ -149,22 +152,17 @@
 
         <div class="dock-sep"></div>
 
-        <button class="tool-btn active" data-tool="cut" title="Cut PVC Liner — drag along both red seam tracks">
+        <button class="tool-btn active" data-tool="cut" title="Cut PVC Liner — slice both red seam tracks to open the tube">
           <svg class="tb-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M4.9 4.9l2.1 2.1m10 10 2.1 2.1M19.1 4.9 17 7M7 17l-2.1 2.1"/></svg>
           <span class="lb">Cut PVC</span>
         </button>
 
-        <button class="tool-btn action" id="btnPeelLid" disabled title="Lift off cut PVC top shell (Key P)">
-          <svg class="tb-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M12 15V4m0 0-4 4m4-4 4 4"/><path d="M4 18a8 4 0 0 1 16 0"/></svg>
-          <span class="lb">Peel Lid</span>
-        </button>
-
-        <button class="tool-btn" data-tool="scrape" title="Scrape 2/3 Slab — drag across open core to carve flat geological face">
+        <button class="tool-btn" data-tool="scrape" title="Scrape — drag across an open core to clean and expose the geological slab face">
           <svg class="tb-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M4 15 9 9h10l-3 6H4z"/><path d="M14 9 18 4l2 1.5L16 10.5"/><path d="M3 19h14"/></svg>
-          <span class="lb">Scrape 2/3</span>
+          <span class="lb">Scrape</span>
         </button>
 
-        <button class="tool-btn" data-tool="poke" title="Geologist Knife — click core to test hardness & feel by sound">
+        <button class="tool-btn" data-tool="poke" title="Knife — click core to test hardness, hear sound, and identify facies">
           <svg class="tb-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m14.5 4.5 5 5-9.5 9.5L4 20l1-6 9.5-9.5z"/><path d="m12 7 5 5"/></svg>
           <span class="lb">Knife</span>
         </button>
@@ -198,10 +196,14 @@
 
       <!-- TAB: CORE LOG -->
       <div class="tab-pane active" id="pane-log">
-        <div class="pane-head">
+        <div class="pane-head log-head-row">
           <h3>Logged Intervals</h3>
-          <p class="muted small">Use <b>Log Range</b> to drag from depth A to depth B directly on any core tube, or click any row below to edit.</p>
+          <div class="seg sm" id="logFilterSeg">
+            <span class="on" data-f="set">This Set</span>
+            <span data-f="all">Full Hole</span>
+          </div>
         </div>
+        <p class="muted small" style="margin:0 0 6px">Drag with <b>Log Range</b> on any tube, or click an interval below to edit.</p>
         <div id="intervalList" class="ilist"></div>
 
         <div id="editorCard" class="card" style="display:none">
@@ -230,10 +232,10 @@
               <select id="edQual">
                 <option value="">None</option>
                 <option value="W">W - Water Saturated</option>
-                <option value="IND">IND - Indurated Zone</option>
+                <option value="IND">IND - Indurated</option>
                 <option value="G">G - Gas Bearing</option>
-                <option value="C">C - Coarse Grained</option>
-                <option value="S">S - Silty / Very Fine</option>
+                <option value="C">C - Coarse</option>
+                <option value="S">S - Silty</option>
               </select>
             </label>
             <label>Bitumen / Sat.
@@ -249,13 +251,13 @@
           </div>
 
           <div class="form-row">
-            <label>Field Description
-              <textarea id="edDesc" rows="3" placeholder="Grain size, clay beds/lenses, bedding, hardness, carbonaceous debris..."></textarea>
+            <label>Notes
+              <textarea id="edDesc" rows="2" placeholder="Grain size, clay lenses, bedding, hardness..."></textarea>
             </label>
           </div>
           <div class="row-btns">
-            <button id="edDraft" class="btn ghost small">Auto-draft notes</button>
-            <button id="edSplit" class="btn ghost small">Split at midpoint</button>
+            <button id="edDraft" class="btn ghost small">Auto-draft</button>
+            <button id="edSplit" class="btn ghost small">Split</button>
           </div>
         </div>
       </div>
@@ -356,7 +358,7 @@
             <span class="on" data-k="suncor">Suncor</span>
             <span data-k="syncrude">Syncrude</span>
           </div>
-          <span class="muted small">2/3 Slab Cut</span>
+          <span class="muted small">Slab Cut</span>
         </div>
         <input id="fiSearch" type="search" placeholder="Search facies code or name..." />
         <div id="fiZonePills" class="fi-zone-pills"></div>

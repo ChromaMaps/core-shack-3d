@@ -343,12 +343,45 @@ export function getKnifePhysicsAt(dataset, depth) {
   return { sound: 'thud', particleColor: 0x7d7a72, particleCount: 5, bladeStain: 0x6f6c64, recoil: 0.003 };
 }
 
+/**
+ * Knife Facies Readout: identifies the facies at the clicked depth plus its physical feel.
+ */
+export function getKnifeFaciesReadout(dataset, depth) {
+  const seg = getTruthAt(dataset, depth);
+  if (!seg || seg.code === 'NR') {
+    return {
+      depth,
+      code: 'NR',
+      symbol: 'NR',
+      name: 'No Recovery',
+      color: '#ffffff',
+      zone: 'Empty Liner',
+      note: 'Empty PVC trough — core was not recovered across this interval.'
+    };
+  }
+  const meta = getFaciesMeta(seg.code, dataset.scheme);
+  const zObj = ZONES.find(z => z.key === meta.z);
+  const sym = (meta.s || seg.code) + (seg.qual || '');
+  const descFirst = seg.desc ? seg.desc.split('\n').slice(1).join(' ').trim() : '';
+  return {
+    depth,
+    code: seg.code,
+    symbol: sym,
+    name: meta.n || seg.code,
+    color: meta.col || '#ccc',
+    zone: zObj ? zObj.name : '',
+    note: descFirst || meta.l || ''
+  };
+}
+
 export function draftDescription(interval, scheme = 'suncor') {
   const meta = getFaciesMeta(interval.code, scheme);
   const sym = (meta.s || interval.code) + (interval.qual || '');
   let head = '';
   if (meta.z === 'DW') head = (meta.n || 'LIMESTONE').toUpperCase();
   else if (meta.z === 'Q') head = (meta.n || 'QUATERNARY').toUpperCase();
+  else if (meta.z === 'KGR') head = 'GRAND RAPIDS SAND';
+  else if (meta.z === 'KC') head = `CLEARWATER (${sym})`;
   else if (meta.g === 'C') head = 'McMURRAY COAL';
   else if (meta.g === 'M') head = 'McMURRAY CLAY';
   else if (interval.qual === 'IND') head = 'McMURRAY SANDSTONE';
@@ -356,13 +389,27 @@ export function draftDescription(interval, scheme = 'suncor') {
   else head = 'McMURRAY OILSAND';
 
   const parts = [];
-  if (interval.bitumen) parts.push(interval.bitumen);
-  else if (meta.g === 'S' && interval.qual !== 'W') parts.push('moderate to rich bitumen, fine grained, trace silt, dense, dark brown to black');
-  else if (meta.g === 'SH') parts.push('lean to moderate bitumen, fine grained, silty, occasional medium grey clay beds and lenses (10-35% clay)');
-  else if (meta.g === 'MH') parts.push('lean bitumen, fine grained, silty, numerous medium grey clay beds and lenses (35-65% clay)');
-  else if (meta.g === 'M') parts.push('silty, hard, medium plastic, grey, moist (>65% clay)');
-  else if (meta.g === 'C') parts.push('black, fissile to blocky, low density');
-  else if (meta.g === 'L') parts.push('light greenish grey to grey, weak to medium strong (R1-R3), calcareous');
+  if (meta.z === 'Q' || meta.z === 'KGR' || meta.z === 'KC') {
+    // Use accurate formation-specific description instead of McMurray bitumen wording!
+    parts.push((meta.l || meta.n || '').replace(/\.$/, ''));
+  } else if (interval.bitumen) {
+    parts.push(interval.bitumen);
+  } else if (meta.g === 'S' && interval.qual !== 'W') {
+    parts.push('moderate to rich bitumen, fine grained, trace silt, dense, dark brown to black');
+  } else if (meta.g === 'S' && interval.qual === 'W') {
+    parts.push('fine to medium grained, trace silt, dense, light grey-brown, moist to wet');
+  } else if (meta.g === 'SH') {
+    parts.push('lean to moderate bitumen, fine grained, silty, occasional medium grey clay beds and lenses (10-35% clay)');
+  } else if (meta.g === 'MH') {
+    parts.push('lean bitumen, fine grained, silty, numerous medium grey clay beds and lenses (35-65% clay)');
+  } else if (meta.g === 'M') {
+    parts.push('silty, hard, medium plastic, grey, moist (>65% clay)');
+  } else if (meta.g === 'C') {
+    parts.push('black, fissile to blocky, low density');
+  } else if (meta.g === 'L') {
+    parts.push('light greenish grey to grey, weak to medium strong (R1-R3), calcareous');
+  }
 
-  return `${head} (${sym})\n${parts.join(', ')}`;
+  const title = meta.z === 'KC' ? head : `${head} (${sym})`;
+  return `${title}\n${parts.filter(Boolean).join(', ')}`;
 }

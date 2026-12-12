@@ -218,28 +218,43 @@ function sampleFaciesPixel(rm, cu, su, v, grain, grain2, seed) {
     return [r, gg, b, bump, rough];
   }
 
-  // 4. CLEARWATER FORMATION (KC, KCG..KCW): greenish glauconitic sands & dark grey marine clays
+  // 4. CLEARWATER FORMATION (KC, KCG..KCW + KCC1-6 & KCB1-3 sub-units)
   if (zCode === 'KC') {
     const dip = su * 0.008;
     const lam = fbmCylFast(cu, su, v + dip, 1.6, 85, seed + 6, 2);
-    const glauc = (code === 'KCD' || code === 'KCW' || code === 'KCF' || code === 'KCB');
-    if (glauc) {
-      const bed = Math.sin(((v + dip) * 110 + lam * 1.4) * Math.PI);
-      const isClay = bed > (code === 'KCD' || code === 'KCW' ? 0.35 : 0.05);
-      if (isClay) {
-        mix(78, 86, 84, 104, 112, 108, lam);
-        rough = 152;
+    const fine = fbmCylFast(cu, su, v + dip, 1.2, 190, seed + 19, 2);
+    const glaucSand = (code === 'KCD' || code === 'KCW' || code === 'KCF' || code === 'KCB' || code === 'KCB3' || code === 'KCB1');
+    const darkFissile = (code === 'KCE' || code === 'KCC1' || code === 'KCC6' || code === 'KCB2');
+    const siltyBurrowed = (code === 'KCC3' || code === 'KCC5' || code === 'KCC4');
+
+    if (glaucSand) {
+      const bed = Math.sin(((v + dip) * (code === 'KCB1' ? 125 : 105) + lam * 1.4) * Math.PI);
+      const clayCut = (code === 'KCD' || code === 'KCW' || code === 'KCB1') ? 0.36 : 0.14;
+      if (bed > clayCut) {
+        mix(72, 80, 78, 100, 108, 104, lam);
+        rough = 150;
       } else {
-        // Distinct olive/emerald glauconitic fine sand!
-        mix(84, 126, 84, 126, 162, 108, lam);
-        if (grain > 0.84) { r -= 32; gg += 12; b -= 26; } // dark green glauconite pellets
+        // Distinct olive/emerald glauconitic fine sand
+        mix(80, 124, 82, 128, 164, 110, lam);
+        if (grain > 0.83) { r -= 34; gg += 14; b -= 26; }
         rough = 192;
       }
+    } else if (darkFissile) {
+      // Low-density dark grey to black fissile marine shale/clay (KCE, KCC1, KCC6, KCB2)
+      mix(48, 52, 54, 76, 82, 82, lam);
+      if (fine > 0.82) mix(r, gg, b, 118, 126, 122, 0.45);
+      rough = 136;
+    } else if (siltyBurrowed) {
+      // Burrowed medium grey clayey silt with pale silt & green glauconitic lenses (KCC3, KCC4, KCC5)
+      const pale = code === 'KCC3' || code === 'KCC5';
+      mix(pale ? 106 : 86, pale ? 114 : 94, pale ? 112 : 94, pale ? 142 : 122, pale ? 148 : 130, pale ? 144 : 126, lam);
+      if (fine > 0.72) mix(r, gg, b, 134, 158, 130, 0.55); // glauconitic silt streaks
+      rough = 158;
     } else {
-      // KCA, KCC, KCE, KCG, KC: medium-to-dark grey marine clay with subtle glauconitic wisps
-      const dark = code === 'KCE' || code === 'KCA' || code === 'KCC';
-      mix(dark ? 78 : 118, dark ? 84 : 124, dark ? 84 : 118, dark ? 108 : 148, dark ? 114 : 154, dark ? 112 : 146, lam);
-      if (lam > 0.76) mix(r, gg, b, 116, 146, 110, 0.55); // glauconitic silt lamina
+      // KCA, KCC, KCC2, KCG, KC: medium-to-dark grey marine clay with subtle glauconitic wisps
+      const dark = code === 'KCA' || code === 'KCC2' || code === 'KCC';
+      mix(dark ? 74 : 114, dark ? 80 : 120, dark ? 82 : 116, dark ? 104 : 146, dark ? 110 : 152, dark ? 110 : 144, lam);
+      if (lam > 0.76) mix(r, gg, b, 116, 146, 110, 0.55);
       rough = 148;
     }
     r += (grain - 0.5) * 14; gg += (grain - 0.5) * 14; b += (grain - 0.5) * 13;
@@ -433,7 +448,8 @@ function drawDiscreteOverlays(gdCtx, gbCtx, W, H, segs, tubeTop, tubeLen, seed) 
     const c = seg.code;
     const isBrec = c === 'TCB' || c === 'FCB' || c === 'MCB' || c === 'COL';
     const isTill = c === 'PGTS' || c === 'PGTC' || c === 'PGT' || c === 'PFSG' || c === 'PFG' || c === 'HC' || c === 'FILL';
-    const isBurrowed = c === 'TFS' || c === 'TCTF' || c === 'USF' || c === 'LSF' || c === 'MSF' || c === 'OFM' || c === 'KCW' || c === 'KCC';
+    const isBurrowed = c === 'TFS' || c === 'TCTF' || c === 'USF' || c === 'LSF' || c === 'MSF' || c === 'OFM'
+      || c === 'KCW' || c === 'KCC' || c === 'KCC3' || c === 'KCC4' || c === 'KCC5' || c === 'KCB1' || c === 'KCB3';
     const isRooted = c === 'PM' || c === 'HF';
     const isCoarse = c === 'FCC' || c === 'TCFC';
     const isFossil = c === 'BIOMIC' || c === 'DW_R';
@@ -726,47 +742,127 @@ export function generatePvcLabelCanvas(holeId, tube) {
   return c;
 }
 
+/**
+ * Realistic Lufkin / Stanley steel metric core-shack tape measure texture.
+ * High-resolution proportional ticks (cm, 5cm, 10cm, red meter badges) with brushed metallic yellow finish.
+ */
 export function generateRulerCanvas(tube) {
   const c = document.createElement('canvas');
-  c.width = 1500; c.height = 110;
+  c.width = 2400;
+  c.height = 128;
   const g = c.getContext('2d');
 
-  g.fillStyle = '#e6c555';
+  // Satin yellow steel tape blade gradient with realistic concave sheen
+  const bg = g.createLinearGradient(0, 0, 0, c.height);
+  bg.addColorStop(0.0, '#c8a62d');
+  bg.addColorStop(0.08, '#ebd056');
+  bg.addColorStop(0.32, '#f5df78');
+  bg.addColorStop(0.65, '#e8cb4e');
+  bg.addColorStop(0.92, '#d9b93b');
+  bg.addColorStop(1.0, '#a88820');
+  g.fillStyle = bg;
   g.fillRect(0, 0, c.width, c.height);
-  g.fillStyle = '#d3b03d';
-  g.fillRect(0, 0, c.width, 10);
-  g.fillRect(0, c.height - 8, c.width, 8);
+
+  // Subtle horizontal brushed-metal micro-grain
+  g.fillStyle = 'rgba(255,255,255,0.08)';
+  for (let y = 14; y < c.height - 14; y += 6) g.fillRect(0, y, c.width, 1);
+
+  // Crisp steel dark bevel lines along top & bottom edges
+  g.fillStyle = '#3c3420';
+  g.fillRect(0, 0, c.width, 3);
+  g.fillRect(0, c.height - 3, c.width, 3);
 
   const cmCount = Math.max(1, Math.round(tube.length * 100));
   const pxPerCm = c.width / cmCount;
 
-  g.strokeStyle = '#1a1815';
-  g.fillStyle = '#1a1815';
-  g.textAlign = 'center';
+  // Fine 5 mm half-cm ticks (when tube length <= 1.6 m)
+  const stepMm = cmCount <= 160 ? 5 : 10;
+  const totalMm = cmCount * 10;
+  const pxPerMm = c.width / totalMm;
 
-  for (let cm = 0; cm <= cmCount; cm++) {
-    const x = cm * pxPerCm;
-    const absCm = Math.round(tube.top * 100) + cm;
-    const is10 = absCm % 10 === 0;
-    const is20 = absCm % 20 === 0;
-    const is5 = absCm % 5 === 0;
-    g.lineWidth = is10 ? 3 : is5 ? 2 : 1;
-    const tickH = is10 ? 40 : is5 ? 28 : 16;
+  for (let mm = 0; mm <= totalMm; mm += stepMm) {
+    const x = mm * pxPerMm;
+    const absMm = Math.round(tube.top * 1000) + mm;
+    const is1000 = absMm % 1000 === 0; // whole meter!
+    const is100 = absMm % 100 === 0;   // 10 cm
+    const is50 = absMm % 50 === 0;     // 5 cm
+    const is10 = absMm % 10 === 0;     // 1 cm
+
+    let tickH = 14;
+    let lw = 1.1;
+    let col = '#1b1915';
+
+    if (is1000) { tickH = 54; lw = 3.2; col = '#b22222'; }
+    else if (is100) { tickH = 44; lw = 2.6; col = '#181612'; }
+    else if (is50) { tickH = 32; lw = 2.0; col = '#1c1a15'; }
+    else if (is10) { tickH = 22; lw = 1.4; col = '#2a261e'; }
+    else { tickH = 13; lw = 0.9; col = 'rgba(30,26,18,0.6)'; }
+
+    g.strokeStyle = col;
+    g.lineWidth = lw;
     g.beginPath();
-    g.moveTo(x, 0); g.lineTo(x, tickH);
+    g.moveTo(x, 3);
+    g.lineTo(x, 3 + tickH);
     g.stroke();
 
-    if (is20 && cm >= 14 && cm <= cmCount - 14) {
-      g.font = 'bold 21px "JetBrains Mono", monospace';
-      g.fillText((absCm / 100).toFixed(2), x, 82);
+    // Subtle bottom mirror ticks every 10 cm
+    if (is100) {
+      g.beginPath();
+      g.moveTo(x, c.height - 3);
+      g.lineTo(x, c.height - 15);
+      g.stroke();
+    }
+
+    // Crisp un-squished labels (canvas aspect 2400x128 vs 1.50m x 0.044m -> ~1.6x horizontal stretch on plane,
+    // so drawing with ctx.scale(0.68, 1) compensates aspect ratio for razor-sharp natural digits!)
+    if (is100 && mm >= 45 && mm <= totalMm - 45) {
+      const meters = absMm / 1000;
+      g.save();
+      g.translate(x, 0);
+      g.scale(0.66, 1.0);
+      g.textAlign = 'center';
+      if (is1000) {
+        // Red surveyor's whole-meter badge
+        g.fillStyle = '#b22222';
+        g.fillRect(-52, 58, 104, 44);
+        g.fillStyle = '#ffffff';
+        g.font = '700 32px "JetBrains Mono", monospace';
+        g.fillText(`${meters.toFixed(0)}.0m`, 0, 91);
+      } else {
+        const cmPart = Math.round((absMm % 1000) / 10);
+        // Show full depth every 20 cm and crisp ".10" / ".30" on odd 10 cm ticks
+        if (cmPart % 20 === 0) {
+          g.fillStyle = '#141210';
+          g.font = '700 30px "JetBrains Mono", monospace';
+          g.fillText(meters.toFixed(2), 0, 92);
+        } else {
+          g.fillStyle = '#8b261d';
+          g.font = '600 24px "JetBrains Mono", monospace';
+          g.fillText(`.${String(cmPart).padStart(2, '0')}`, 0, 89);
+        }
+      }
+      g.restore();
     }
   }
 
+  // Crisp left/right end depth markers
+  g.save();
+  g.translate(10, 0);
+  g.scale(0.66, 1.0);
   g.textAlign = 'left';
-  g.font = 'bold 21px "JetBrains Mono", monospace';
-  g.fillText(`${tube.top.toFixed(2)}m`, 8, 82);
+  g.fillStyle = '#141210';
+  g.font = '700 27px "JetBrains Mono", monospace';
+  g.fillText(`${tube.top.toFixed(2)}m`, 0, 92);
+  g.restore();
+
+  g.save();
+  g.translate(c.width - 10, 0);
+  g.scale(0.66, 1.0);
   g.textAlign = 'right';
-  g.fillText(`${tube.base.toFixed(2)}m`, c.width - 8, 82);
+  g.fillStyle = '#141210';
+  g.font = '700 27px "JetBrains Mono", monospace';
+  g.fillText(`${tube.base.toFixed(2)}m`, 0, 92);
+  g.restore();
 
   return c;
 }
