@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Core Shack 3D — Virtual Oil Sands Core Logging Simulator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,500;8..60,600&display=swap" rel="stylesheet" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+</head>
+<body>
+  <header id="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true">
+        <rect x="8.5" y="2.5" width="11" height="23" rx="5.5" fill="none" stroke="#c15f3c" stroke-width="2"/>
+        <path d="M9 10h10M9 16.5h10" stroke="#c15f3c" stroke-width="2"/>
+        <circle cx="14" cy="13.25" r="1.4" fill="#c15f3c"/>
+      </svg>
+      <div>
+        <div class="brand-title">Core Shack 3D</div>
+        <div class="brand-sub">Virtual Oil Sands Core Logging Simulator</div>
+      </div>
+    </div>
+
+    <div class="hdr-controls">
+      <div class="ctrl-group">
+        <label class="ctrl-label" for="holeSelect">Hole</label>
+        <select id="holeSelect" class="hdr-select"></select>
+      </div>
+
+      <div class="ctrl-group">
+        <label class="ctrl-label" for="scopeSelect">Session</label>
+        <select id="scopeSelect" class="hdr-select">
+          <option value="training">Training (6 Tubes · 2 Sets of 3)</option>
+          <option value="full">Full Cored Interval</option>
+        </select>
+      </div>
+
+      <div class="seg" id="modeSeg" title="Training mode: hide or show geophysics while logging">
+        <span class="on" data-mode="blind" title="Log purely from the physical core — geophysics revealed at debrief">Blind</span>
+        <span data-mode="guided" title="Show synced GR / Density / Resistivity & depth shift markers">Guided</span>
+      </div>
+    </div>
+
+    <div class="hdr-actions">
+      <label class="hbtn file-btn" title="Load a Weatherford miniplot PDF/image, LAS curve file, or OpenGround/gINT Excel core log">
+        📂 Open PDF / Excel
+        <input id="fileOpen" type="file" multiple accept=".pdf,.PDF,.png,.jpg,.jpeg,.las,.LAS,.xlsx,.xlsm,.xls,.csv" />
+      </label>
+      <button id="btnHeadTrack" class="hbtn" title="Use your webcam for off-axis 3D parallax head tracking">
+        <span class="dot" id="htDot"></span>
+        <span id="htLabel">Head Track</span>
+      </button>
+      <button id="btnRecenter" class="hbtn icon-only" title="Recenter head tracking & camera" style="display:none">◎</button>
+      <button id="btnAudio" class="hbtn icon-only" title="Toggle core shack audio">🔊</button>
+      <button id="btnDebrief" class="hbtn primary">Finish &amp; Score</button>
+    </div>
+  </header>
+
+  <main id="workspace">
+    <!-- Left / Center 3D Core Shack Viewport -->
+    <section id="stageWrap">
+      <div id="canvasHost"></div>
+
+      <!-- Top HUD Overlay (non-overlapping flex row) -->
+      <div id="stageTopOverlay">
+        <div id="tubeBar">
+          <button id="prevSet" class="tbtn" title="Previous set of 3 tubes ([)">◀ Prev 3</button>
+          <div id="tubeInfo">
+            <div class="tube-title" id="tubeTitle">Set 1 / 2 · Tubes 1–3 (108.50 – 113.00 m)</div>
+            <div class="tube-status" id="tubeSlots"></div>
+          </div>
+          <button id="nextSet" class="tbtn" title="Next set of 3 tubes (])">Next 3 ▶</button>
+          <button id="btnQuickPrep" class="tbtn ghost" title="Open & slab-scrape all 3 tubes on the table">Prep 3</button>
+        </div>
+
+        <div id="hudReadout">
+          <div class="hud-depth" id="hudDepth">Depth: — m</div>
+          <div class="hud-hint" id="hudHint">Wheel zooms anytime · Right-drag pans · Drag along both red PVC seam lines to cut.</div>
+        </div>
+      </div>
+
+      <!-- Bottom-left Camera Zoom Controls -->
+      <div id="zoomControls">
+        <button id="btnZoomIn" class="zbtn" title="Zoom in (Scroll up)">+</button>
+        <button id="btnZoomOut" class="zbtn" title="Zoom out (Scroll down)">−</button>
+        <button id="btnFitTable" class="zbtn wide" title="Reset view to fit all 3 tubes">Fit 3</button>
+      </div>
+
+      <!-- Head Tracking Mini Status / Preview -->
+      <div id="htPanel" style="display:none">
+        <div class="ht-head">
+          <span>Webcam Head Track</span>
+          <button id="btnHtClose" class="mini-x" title="Disable head tracking">×</button>
+        </div>
+        <div class="ht-cam-wrap">
+          <video id="htVideo" autoplay playsinline muted></video>
+          <canvas id="htOverlay" width="160" height="120"></canvas>
+        </div>
+        <div class="ht-sliders">
+          <label>Parallax <input id="htGain" type="range" min="0.4" max="2.2" step="0.1" value="1.2"></label>
+        </div>
+        <div class="ht-note" id="htNote">Center your face &amp; click ◎ to calibrate.</div>
+      </div>
+
+      <!-- Field Test Toast Card (Knife Poke Result) -->
+      <div id="pokeCard" style="display:none"></div>
+
+      <!-- Bottom Floating Tool Dock -->
+      <div id="toolDock">
+        <button class="tool-btn" data-tool="orbit" title="Orbit, pan, zoom & raking flashlight (Key 1)">
+          <span class="k">1</span>
+          <span class="ic">🔍</span>
+          <span class="lb">Inspect</span>
+        </button>
+        <button class="tool-btn active" data-tool="cut" title="Slice front & back PVC liner seams, then peel lid (Key 2)">
+          <span class="k">2</span>
+          <span class="ic">🪚</span>
+          <span class="lb">Cut Tube</span>
+        </button>
+        <button class="tool-btn" data-tool="scrape" title="Slab-scrape top 1/3 off the core to expose a flat 2/3 geological face (Key 3)">
+          <span class="k">3</span>
+          <span class="ic">🪛</span>
+          <span class="lb">Scrape 2/3</span>
+        </button>
+        <button class="tool-btn" data-tool="poke" title="Test hardness, plasticity, bitumen tack & HCl fizz (Key 4)">
+          <span class="k">4</span>
+          <span class="ic">🔪</span>
+          <span class="lb">Knife Test</span>
+        </button>
+        <button class="tool-btn" data-tool="contact" title="Click on any tube to place/split a facies contact depth (Key 5)">
+          <span class="k">5</span>
+          <span class="ic">📍</span>
+          <span class="lb">Mark Contact</span>
+        </button>
+        <div class="dock-sep"></div>
+        <button class="tool-btn action" id="btnPeelLid" disabled title="Lift off the cut PVC top half-shell (Key P)">
+          <span class="ic">⬆️</span>
+          <span class="lb">Peel Lid</span>
+        </button>
+        <button class="tool-btn action" id="btnRotateCore" title="Roll active core 90° to inspect the curved back (Key R)">
+          <span class="ic">🔄</span>
+          <span class="lb">Roll Core</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Right Logging & Geophysics Sidebar -->
+    <aside id="sidebar">
+      <div class="tabs" id="sideTabs">
+        <button class="on" data-tab="log">Core Log</button>
+        <button data-tab="geophys">Geophysics &amp; Shift</button>
+        <button data-tab="chart">Facies Chart</button>
+      </div>
+
+      <!-- TAB: CORE LOG -->
+      <div class="tab-pane active" id="pane-log">
+        <div class="pane-head">
+          <div>
+            <h3>Logged Intervals</h3>
+            <p class="muted small" id="logSub">3 tubes on bench · click an interval or use Mark Contact (5) on any tube.</p>
+          </div>
+        </div>
+        <div id="intervalList" class="ilist"></div>
+
+        <div id="editorCard" class="card" style="display:none">
+          <div class="ed-head">
+            <span class="sw big" id="edSwatch"></span>
+            <div style="flex:1;min-width:0">
+              <div class="ed-title" id="edTitle">Select Facies</div>
+              <div class="mono small muted" id="edRange">0.00 – 0.00 m</div>
+            </div>
+            <button id="edDelete" class="btn-xs ghost" title="Merge this interval into its neighbour">Merge</button>
+          </div>
+
+          <div class="form-grid">
+            <label>Top (m)<input id="edTop" type="number" step="0.05"></label>
+            <label>Base (m)<input id="edBase" type="number" step="0.05"></label>
+          </div>
+
+          <div class="form-row">
+            <label>Facies Code
+              <select id="edFacies"></select>
+            </label>
+          </div>
+
+          <div class="form-grid">
+            <label>Qualifier
+              <select id="edQual">
+                <option value="">None</option>
+                <option value="W">W — Water Saturated</option>
+                <option value="IND">IND — Indurated Zone</option>
+                <option value="G">G — Gas Bearing</option>
+                <option value="C">C — Coarse Grained</option>
+                <option value="S">S — Silty / Very Fine</option>
+              </select>
+            </label>
+            <label>Bitumen / Sat.
+              <select id="edBitumen">
+                <option value="">Auto / N/A</option>
+                <option value="rich bitumen">Rich (ROS)</option>
+                <option value="moderate to rich bitumen">Mod–Rich</option>
+                <option value="lean bitumen">Lean (LOS)</option>
+                <option value="trace bitumen">Trace</option>
+                <option value="water saturated">Water Sat.</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="form-row">
+            <label>Field Description
+              <textarea id="edDesc" rows="3" placeholder="Grain size, clay beds/lenses, bedding, hardness, carbonaceous debris..."></textarea>
+            </label>
+          </div>
+          <div class="row-btns">
+            <button id="edDraft" class="btn ghost small">Auto-draft notes</button>
+            <button id="edSplit" class="btn ghost small">Split at midpoint</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB: GEOPHYSICS & DEPTH SHIFT -->
+      <div class="tab-pane" id="pane-geophys">
+        <div class="pane-head">
+          <h3>Wireline Geophysics &amp; Depth Shift</h3>
+          <p class="muted small">Read GR, Density, Neutron &amp; Rt markers (coal dips, clay breaks, limestone top) to correct core depth shift.</p>
+        </div>
+
+        <div class="shift-box">
+          <div class="shift-top">
+            <label class="chk-inline">
+              <input type="checkbox" id="chkShiftSim" checked />
+              <span>Simulate depth offset</span>
+            </label>
+            <span class="mono shift-val" id="shiftVal">+0.00 m</span>
+          </div>
+          <div class="shift-controls">
+            <button id="btnShiftDown" class="btn-xs" title="Shift core shallower by 5 cm">−5cm</button>
+            <input id="shiftSlider" type="range" min="-1.5" max="1.5" step="0.05" value="0" />
+            <button id="btnShiftUp" class="btn-xs" title="Shift core deeper by 5 cm">+5cm</button>
+            <button id="btnShiftZero" class="btn-xs" title="Reset shift to 0.00 m">0</button>
+          </div>
+          <div class="muted" style="font-size:10.5px;margin-top:4px">Match your core beds (left strip) to sharp GR / Density / Rt wireline markers.</div>
+        </div>
+
+        <div id="geophysWrap">
+          <canvas id="geophysCanvas"></canvas>
+          <div id="blindVeil">
+            <div class="veil-box">
+              <div class="veil-ic">🙈</div>
+              <b>Blind Training Mode Active</b>
+              <p>Log from the physical core first — or switch to Guided Mode to read wireline markers and practice depth-shift corrections.</p>
+              <button id="btnRevealGuided" class="btn ghost small">Switch to Guided Mode</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TAB: FACIES CHART -->
+      <div class="tab-pane" id="pane-chart">
+        <div class="pane-head">
+          <h3 id="chartTitle">Suncor Unified Facies Chart</h3>
+          <input id="chartSearch" type="search" placeholder="Filter by code, zone, clay %, or description…" />
+        </div>
+        <div id="chartList"></div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- DEBRIEF / SCORE MODAL -->
+  <div id="debriefModal" class="modal" style="display:none">
+    <div class="modal-box">
+      <div class="modal-head">
+        <div>
+          <h2>Core Check &amp; Logging Debrief</h2>
+          <div class="muted small" id="debriefSub"></div>
+        </div>
+        <button id="closeDebrief" class="hbtn">Close</button>
+      </div>
+
+      <div class="score-grid five" id="scoreGrid"></div>
+
+      <div class="debrief-body">
+        <div class="debrief-col">
+          <h4>Side-by-Side Log Comparison (Your Picks vs. Geologist Truth)</h4>
+          <canvas id="debriefCanvas"></canvas>
+        </div>
+        <div class="debrief-col">
+          <h4>Interval Breakdown &amp; Geologist Descriptions</h4>
+          <div id="debriefList" class="debrief-list"></div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <span class="muted small" id="debriefTip" style="flex:1"></span>
+        <button id="btnExportCsv" class="btn ghost">Export CSV</button>
+        <button id="btnExportOGC" class="btn">Export OpenGround (.csv)</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="dropOverlay" style="display:none">
+    <div class="drop-box">Drop Weatherford Miniplot PDF, LAS, or OpenGround/gINT Excel core log here</div>
+  </div>
+
+  <div id="toast"></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
