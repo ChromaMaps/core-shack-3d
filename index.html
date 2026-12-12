@@ -24,11 +24,14 @@
     </div>
 
     <div class="hdr-controls">
-      <div class="seg" id="appViewSeg" title="Switch between the 3-tube Core Bench and the All-Facies Inspector">
+      <div class="seg" id="appViewSeg" title="Switch workspace view">
         <span class="on" data-view="bench">Core Bench</span>
+        <span data-view="log2d">2D Log</span>
+        <span data-view="section">Cross-Section</span>
+        <span data-view="map">Map</span>
         <span data-view="inspector">Facies Inspector</span>
       </div>
-      <div class="ctrl-group bench-only">
+      <div class="ctrl-group hole-only">
         <label class="ctrl-label" for="holeSelect">Hole</label>
         <select id="holeSelect" class="hdr-select"></select>
       </div>
@@ -121,44 +124,6 @@
       <!-- Live floating depth pill while click-dragging a range or sliding a contact pin -->
       <div id="rangeFloatTag" style="display:none"></div>
 
-      <!-- Fast "Here to Here" Quick-Log Popover (appears when you drag a depth range on a core tube) -->
-      <div id="quickLogPop" style="display:none">
-        <div class="ql-head">
-          <span class="ql-title">Log Selected Core Interval</span>
-          <span class="ql-hint">Click a chip to log, or press Enter</span>
-          <button id="qlCancel" class="mini-x" title="Cancel selection (Esc)">x</button>
-        </div>
-        <div class="ql-depths">
-          <label>From (m)<input id="qlTop" type="number" step="0.05" /></label>
-          <label>To (m)<input id="qlBase" type="number" step="0.05" /></label>
-          <div class="ql-thk mono" id="qlThk">0.50 m</div>
-        </div>
-        <div class="ql-bar">
-          <div class="ql-zones" id="qlZoneTabs">
-            <button type="button" class="qzt on" data-z="AUTO">Smart</button>
-            <button type="button" class="qzt" data-z="Q">Quat</button>
-            <button type="button" class="qzt" data-z="KC">Clearwater</button>
-            <button type="button" class="qzt" data-z="KM">McMurray</button>
-            <button type="button" class="qzt" data-z="DW">Devonian</button>
-          </div>
-          <input id="qlSearch" type="search" placeholder="Filter facies..." />
-        </div>
-        <div class="ql-chips" id="qlChips"></div>
-        <div class="ql-row">
-          <select id="qlFacies"></select>
-          <select id="qlQual" title="Qualifier">
-            <option value="">No qual.</option>
-            <option value="W">W (Water)</option>
-            <option value="IND">IND (Indurated)</option>
-            <option value="G">G (Gas)</option>
-            <option value="C">C (Coarse)</option>
-            <option value="S">S (Silty)</option>
-          </select>
-          <button id="qlUnlog" class="btn ghost small" title="Clear this range back to Unlogged">Clear</button>
-          <button id="qlApply" class="btn small">Apply</button>
-        </div>
-      </div>
-
       <!-- Knife Facies Readout Card -->
       <div id="knifeCard" style="display:none"></div>
 
@@ -247,6 +212,59 @@
         </button>
       </div>
     </section>
+
+    <!-- 2D Non-3D Strip-Log Stage (swaps with #stageWrap while sharing the Core Log sidebar!) -->
+    <section id="log2dWrap" style="display:none">
+      <div class="log2d-bar">
+        <span class="log2d-readout mono" id="log2dReadout">Hover log to inspect curves · Drag on Your Log column to log range</span>
+        <div class="log2d-ctrls">
+          <label class="chk-inline small"><input type="checkbox" id="log2dTruthChk" /> Ref Log</label>
+          <span class="mono small muted" id="log2dScaleLbl">24 px/m</span>
+          <button id="log2dZoomOut" class="btn-xs ghost" title="Zoom out vertical scale">−</button>
+          <button id="log2dZoomIn" class="btn-xs ghost" title="Zoom in vertical scale">+</button>
+        </div>
+      </div>
+      <div class="log2d-head-wrap"><canvas id="log2dHead"></canvas></div>
+      <div class="log2d-scroll" id="log2dScroll"><canvas id="log2dBody"></canvas></div>
+    </section>
+
+    <!-- Fast "Here to Here" Quick-Log Popover (shared across both 3D Core Bench and 2D Log!) -->
+    <div id="quickLogPop" style="display:none">
+      <div class="ql-head">
+        <span class="ql-title">Log Selected Core Interval</span>
+        <span class="ql-hint">Click a chip to log, or press Enter</span>
+        <button id="qlCancel" class="mini-x" title="Cancel selection (Esc)">x</button>
+      </div>
+      <div class="ql-depths">
+        <label>From (m)<input id="qlTop" type="number" step="0.05" /></label>
+        <label>To (m)<input id="qlBase" type="number" step="0.05" /></label>
+        <div class="ql-thk mono" id="qlThk">0.50 m</div>
+      </div>
+      <div class="ql-bar">
+        <div class="ql-zones" id="qlZoneTabs">
+          <button type="button" class="qzt on" data-z="AUTO">Smart</button>
+          <button type="button" class="qzt" data-z="Q">Quat</button>
+          <button type="button" class="qzt" data-z="KC">Clearwater</button>
+          <button type="button" class="qzt" data-z="KM">McMurray</button>
+          <button type="button" class="qzt" data-z="DW">Devonian</button>
+        </div>
+        <input id="qlSearch" type="search" placeholder="Filter facies..." />
+      </div>
+      <div class="ql-chips" id="qlChips"></div>
+      <div class="ql-row">
+        <select id="qlFacies"></select>
+        <select id="qlQual" title="Qualifier">
+          <option value="">No qual.</option>
+          <option value="W">W (Water)</option>
+          <option value="IND">IND (Indurated)</option>
+          <option value="G">G (Gas)</option>
+          <option value="C">C (Coarse)</option>
+          <option value="S">S (Silty)</option>
+        </select>
+        <button id="qlUnlog" class="btn ghost small" title="Clear this range back to Unlogged">Clear</button>
+        <button id="qlApply" class="btn small">Apply</button>
+      </div>
+    </div>
 
     <!-- Right Logging & Geophysics Sidebar -->
     <aside id="sidebar">
@@ -389,6 +407,64 @@
       </div>
     </div>
   </div>
+
+  <!-- CROSS-SECTION VIEW (Multi-Hole Stratigraphic Correlation A -> A') -->
+  <section id="sectionView" style="display:none">
+    <div id="secMain">
+      <div class="sec-bar">
+        <label class="sec-ctrl">Datum
+          <select id="secDatum">
+            <option value="elev">Elevation (m ASL)</option>
+            <option value="depth">Depth (m)</option>
+            <option value="KM">Flatten: Top McMurray</option>
+            <option value="DW">Flatten: Top Devonian</option>
+            <option value="KC">Flatten: Top Clearwater</option>
+          </select>
+        </label>
+        <label class="sec-ctrl">Spacing
+          <select id="secSpacing">
+            <option value="true">True UTM Distance</option>
+            <option value="equal">Equal Spacing</option>
+          </select>
+        </label>
+        <label class="chk-inline small"><input type="checkbox" id="secShowGR" checked /> GR Curve</label>
+        <label class="chk-inline small"><input type="checkbox" id="secShowCorr" checked /> Correlate Tops</label>
+        <div class="sec-bar-right">
+          <button id="secPresetFH" class="btn-xs ghost">Fort Hills</button>
+          <button id="secPresetSyn" class="btn-xs ghost">Syncrude</button>
+          <button id="secZoomOut" class="btn-xs ghost">−</button>
+          <button id="secZoomIn" class="btn-xs ghost">+</button>
+        </div>
+      </div>
+      <div id="secScroll" class="sec-scroll"><canvas id="secCanvas"></canvas></div>
+    </div>
+    <aside id="secSidebar">
+      <div class="sec-side-head">
+        <h3>Section Holes (A → A')</h3>
+        <p class="muted small" style="margin:0">Tick to include, use arrows to reorder, or draw A–A' on the Map.</p>
+      </div>
+      <div id="secHoleList" class="sec-hlist"></div>
+    </aside>
+  </section>
+
+  <!-- ESRI WORLD IMAGERY MAP VIEW -->
+  <section id="mapView" style="display:none">
+    <div class="map-bar">
+      <button id="mapFitFH" class="btn-xs ghost">Fort Hills</button>
+      <button id="mapFitSyn" class="btn-xs ghost">Syncrude</button>
+      <button id="mapFitAll" class="btn-xs ghost">Fit All</button>
+      <div class="tb-div"></div>
+      <button id="mapDrawLine" class="btn-xs ghost" title="Click and drag on the map to draw an A–A' cross-section line">Draw A–A' Line</button>
+      <button id="mapOpenSec" class="btn small">Open Cross-Section</button>
+      <span class="muted small" style="margin-left:auto">Esri World Imagery · Click any drillhole collar to open</span>
+    </div>
+    <div id="mapBox">
+      <div id="mapTiles" class="map-tiles"></div>
+      <svg id="mapSvg" class="map-svg"></svg>
+      <div id="mapHoleCard" style="display:none"></div>
+      <div class="map-attr">Tiles © Esri — World Imagery</div>
+    </div>
+  </section>
 
   <!-- FACIES INSPECTOR VIEW (Large 3D 2/3-Slab Stage + Clean Side Facies Bar) -->
   <section id="inspectorView" style="display:none">

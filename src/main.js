@@ -6,7 +6,9 @@ import {
   getFaciesList,
   getFaciesMeta,
   getKnifeFaciesReadout,
-  draftDescription
+  draftDescription,
+  getHoleLocation,
+  getFormationTops
 } from './sim/coreRuns.js';
 import { CoreScene } from './sim/CoreScene.js';
 import { soundEngine } from './sim/soundEngine.js';
@@ -20,6 +22,9 @@ import {
 import { renderGeophysicsStrip, depthFromGeophysicsEvent } from './ui/geophysicsStrip.js';
 import { evaluateSession, renderDebriefCanvas, exportLogCsv } from './ui/scoring.js';
 import { FaciesInspector } from './ui/faciesInspector.js';
+import { Log2DView } from './ui/log2dView.js';
+import { CrossSectionView } from './ui/crossSectionView.js';
+import { EsriMapView } from './ui/esriMapView.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -39,6 +44,7 @@ const state = {
   loupeOn: false,
   geoScale: 'fit', // 'fit' | '100' | '50'
   geoCenterZ: null,
+  appView: 'bench', // 'bench' | 'log2d' | 'section' | 'map' | 'inspector'
   setIndex: 0,
   activeTubeIndex: 0,
   tool: 'cut',
@@ -57,6 +63,9 @@ const state = {
 
 let coreScene = null;
 let faciesInspector = null;
+let log2dView = null;
+let crossSectionView = null;
+let esriMapView = null;
 let toastTimer = 0;
 let knifeTimer = 0;
 
@@ -88,8 +97,39 @@ function getGeoOpts() {
   return { scale: state.geoScale, centerZ: state.geoCenterZ };
 }
 
+function sync2DLog() {
+  if (log2dView && state.dataset) {
+    log2dView.setData(state.dataset, state.intervals, state.selectedInterval);
+  }
+}
+
+function buildMultiHoleEntries() {
+  return state.holes
+    .filter(h => !h.isMockAll)
+    .map(h => {
+      const customStore = h.isCustom ? state.customHoles.get(h.id) : null;
+      const ds = (state.dataset && state.dataset.hole.id === h.id)
+        ? state.dataset
+        : loadHoleDataset(h, customStore);
+      const saved = (state.dataset && state.dataset.hole.id === h.id)
+        ? state.intervals
+        : loadIntervalsFromStorage(h.id);
+      return {
+        id: h.id,
+        label: h.label,
+        scheme: h.scheme,
+        isMockAll: !!h.isMockAll,
+        dataset: ds,
+        userIntervals: saved,
+        loc: getHoleLocation(h.id),
+        tops: getFormationTops(ds)
+      };
+    });
+}
+
 function redrawGeophysics() {
   if (!state.dataset) return;
+  sync2DLog();
   const vis = visibleTubes();
   const act = activeTube();
   const opts = getGeoOpts();
@@ -971,14 +1011,48 @@ function openDebrief() {
 }
 
 function setAppView(view) {
+  state.appView = view;
+  const isBench = view === 'bench';
+  const is2D = view === 'log2d';
+  const isSec = view === 'section';
+  const isMap = view === 'map';
   const isInsp = view === 'inspector';
-  $('#workspace').style.display = isInsp ? 'none' : 'flex';
+
+  $('#workspace').style.display = (isBench || is2D) ? 'flex' : 'none';
+  $('#stageWrap').style.display = isBench ? 'block' : 'none';
+  $('#log2dWrap').style.display = is2D ? 'flex' : 'none';
+  $('#sectionView').style.display = isSec ? 'flex' : 'none';
+  $('#mapView').style.display = isMap ? 'flex' : 'none';
   $('#inspectorView').style.display = isInsp ? 'flex' : 'none';
-  document.querySelectorAll('.bench-only').forEach(el => { el.style.display = isInsp ? 'none' : 'flex'; });
+
+  document.querySelectorAll('.hole-only').forEach(el => {
+    el.style.display = (isBench || is2D) ? 'flex' : 'none';
+  });
   document.querySelectorAll('#appViewSeg span').forEach(sp => {
     sp.classList.toggle('on', sp.dataset.view === view);
   });
+
   if (faciesInspector) faciesInspector.setActive(isInsp);
+  if (log2dView) {
+    log2dView.setActive(is2D);
+    if (is2D && state.dataset) {
+      log2dView.setData(state.dataset, state.intervals, state.selectedInterval);
+      const act = activeTube();
+      if (act) log2dView.scrollToDepth(act.top);
+    }
+  }
+  if (isSec && crossSectionView) {
+    crossSectionView.setHoles(buildMultiHoleEntries());
+    crossSectionView.setActive(true);
+  } else if (crossSectionView) {
+    crossSectionView.setActive(false);
+  }
+  if (isMap && esriMapView) {
+    esriMapView.setHoles(buildMultiHoleEntries(), state.dataset?.hole.id);
+    esriMapView.setActive(true);
+  } else if (esriMapView) {
+    esriMapView.setActive(false);
+  }
 }
 
 function wireUI() {
@@ -1392,5 +1466,60 @@ function wireUI() {
 // Boot
 initScene();
 faciesInspector = new FaciesInspector($('#inspectorView'));
+log2dView = new Log2DView($('#log2dWrap'), {
+  onRangeSelected: (top, base) => {
+    // Move Quick-Log popover cleanly into fixed viewport center-bottom when logging in 2D mode
+    openQuickLog(top, base);
+  },
+  onSelectInterval: (idx) => selectIntervalByIndex(idx, false),
+  onContactDrag: (idx, depth) => {
+    const iv = state.intervals[idx];
+    const nx = state.intervals[idx + 1];
+    if (!iv || !nx) return;
+    if (!state._contactDragSaved) {
+      pushUndoSnapshot();
+      state._contactDragSaved = true;
+    }
+    iv.base = depth;
+    nx.top = depth;
+    if (state.selectedInterval === idx || state.selectedInterval === idx + 1) renderEditor();
+  },
+  onContactDragEnd: (idx, depth) => {
+    state._contactDragSaved = false;
+    const iv = state.intervals[idx];
+    const nx = state.intervals[idx + 1];
+    if (iv && nx) { iv.base = depth; nx.top = depth; }
+    saveIntervalsToStorage();
+    renderIntervalList();
+    renderEditor();
+    coreScene.renderContacts(state.intervals, state.selectedInterval);
+    redrawGeophysics();
+  },
+  onJumpTo3D: (z) => {
+    const ti = state.dataset.tubes.findIndex(tb => z >= tb.top - 0.01 && z <= tb.base + 0.01);
+    setAppView('bench');
+    if (ti >= 0) switchSet(Math.floor(ti / state.tubesPerSet), ti);
+  }
+});
+crossSectionView = new CrossSectionView($('#sectionView'), {
+  onOpenHole: (holeId) => {
+    $('#holeSelect').value = holeId;
+    loadSession(holeId);
+    setAppView('bench');
+  }
+});
+esriMapView = new EsriMapView($('#mapView'), {
+  onOpenHole: (holeId, targetView) => {
+    $('#holeSelect').value = holeId;
+    loadSession(holeId);
+    setAppView(targetView || 'bench');
+  },
+  onOpenSectionLine: (ids) => {
+    crossSectionView.setHoles(buildMultiHoleEntries());
+    crossSectionView.setSectionOrder(ids);
+    setAppView('section');
+  },
+  onToast: (msg, bad) => toast(msg, bad)
+});
 wireUI();
 loadSession(state.holes[0].id);

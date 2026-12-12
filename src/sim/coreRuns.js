@@ -7,10 +7,28 @@ import {
   DEMO_CORE_SYN,
   DEMO_DESC,
   EXAMPLES,
-  EXAMPLES_SYN
+  EXAMPLES_SYN,
+  EXAMPLE_LOC
 } from '../data/geologyData.js';
 
-export { ZONES, SUNCOR_FACIES, SYNCRUDE_FACIES, QUALIFIERS };
+export { ZONES, SUNCOR_FACIES, SYNCRUDE_FACIES, QUALIFIERS, EXAMPLE_LOC };
+
+export function getHoleLocation(holeId) {
+  return EXAMPLE_LOC[holeId] || null;
+}
+
+export function getFormationTops(dataset) {
+  if (!dataset || !dataset.truth) return {};
+  const fmMap = { Q: 'Q', KGR: 'KGR', KC: 'KC', UKM: 'KM', MKM: 'KM', LKM: 'KM', DW: 'DW' };
+  const tops = {};
+  for (const seg of dataset.truth) {
+    if (!seg.code || seg.code === 'NR') continue;
+    const z = getFaciesMeta(seg.code, dataset.scheme).z;
+    const fm = fmMap[z];
+    if (fm && tops[fm] === undefined) tops[fm] = seg.top;
+  }
+  return tops;
+}
 
 const SUNCOR_MAP = Object.fromEntries(SUNCOR_FACIES.map(f => [f.c.toUpperCase(), f]));
 const SYNCRUDE_MAP = Object.fromEntries(SYNCRUDE_FACIES.map(f => [f.c.toUpperCase(), f]));
