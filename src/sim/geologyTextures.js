@@ -217,15 +217,15 @@ function sampleFaciesPixel(rm, cu, su, v, grain, grain2, seed) {
       return [r, gg, b, bump, rough];
     }
     if (code === 'PGC') {
-      // Clearwater Lodgement Till: darker grey clay with distinctly warped / sheared remoulded flow bands!
+      // Clearwater Lodgement Till: darker, near-black clay with distinctly warped / sheared remoulded flow bands & waxy sheen
       const wx = fbmCylFast(cu, su, v, 2.4, 18, seed + 11, 2);
       const wy = fbmCylFast(cu, su, v, 2.8, 28, seed + 31, 2);
-      const swirl = Math.sin((v * 52 + wx * 4.8 + wy * 3.2 + su * 0.45) * Math.PI);
+      const swirl = Math.sin((v * 54 + wx * 4.8 + wy * 3.2 + su * 0.45) * Math.PI);
       const band = fbmCylFast(cu, su, v + (wx - 0.5) * 0.12, 3.2, 36, seed + 5, 2);
-      mix(54, 60, 62, 92, 99, 102, 0.5 + 0.34 * swirl + (band - 0.5) * 0.35);
-      r += (grain - 0.5) * 12; gg += (grain - 0.5) * 12; b += (grain - 0.5) * 12;
+      mix(24, 27, 29, 54, 58, 60, 0.5 + 0.34 * swirl + (band - 0.5) * 0.35);
+      r += (grain - 0.5) * 10; gg += (grain - 0.5) * 10; b += (grain - 0.5) * 10;
       bump = 128 + swirl * 18 + (band - 0.5) * 16;
-      rough = 138;
+      rough = 114;
       return [r, gg, b, bump, rough];
     }
     if (code === 'PGKM' || code === 'PGM') {
@@ -281,66 +281,145 @@ function sampleFaciesPixel(rm, cu, su, v, grain, grain2, seed) {
     return [r, gg, b, bump, rough];
   }
 
-  // 4. CLEARWATER FORMATION (KCG kept light; KCF..KCW & KCC1-6 / KCB1-3: very dark marine clay + dark olive-green glauconitic sand)
+  // 4. CLEARWATER FORMATION:
+  // Realistic dark grey-to-black marine clay with embedded dark muted glauconitic sand speckles
+  // (almost same dark tone as clay, subtle olive-greenish speckle rather than bright green!)
   if (zCode === 'KC') {
     const dip = su * 0.007;
     const lam = fbmCylFast(cu, su, v + dip, 1.8, 65, seed + 6, 2);
-    const patch = fbmCylFast(cu, su, v + dip, 3.0, 26, seed + 19, 2);
-    const fine = fbmCylFast(cu, su, v + dip, 1.3, 180, seed + 29, 2);
+    const patch = fbmCylFast(cu, su, v + dip, 3.4, 30, seed + 19, 2);
+    const fine = fbmCylFast(cu, su, v + dip, 1.4, 175, seed + 29, 2);
 
     if (code === 'KCG') {
-      // KCG: kept as-is (light grey-brown high-plastic clay with thin glauconitic lenses)
+      // KCG kept as-is
       mix(116, 122, 116, 148, 154, 146, lam);
       if (lam > 0.74) mix(r, gg, b, 98, 124, 94, 0.55);
       r += (grain - 0.5) * 14; gg += (grain - 0.5) * 14; b += (grain - 0.5) * 13;
       return [r, gg, b, 128 + (grain - 0.5) * 24, 148];
     }
 
-    // Very dark charcoal-black Clearwater marine clay vs realistic (yet distinctly readable) dark olive-green glauconitic sand
-    const clayR = 36 + lam * 22, clayG = 40 + lam * 23, clayB = 42 + lam * 23;
-    const sandBaseR = 46 + lam * 24, sandBaseG = 72 + lam * 30, sandBaseB = 48 + lam * 22;
-    // Speckled dark glauconite pellets + subtle quartz grains inside glauconitic sand
-    const glaucSpec = grain > 0.80 ? -18 : (grain < 0.14 ? 26 : 0);
-    const sR = sandBaseR + glaucSpec * 0.8;
-    const sG = sandBaseG + (grain > 0.80 ? 4 : glaucSpec * 0.8);
-    const sB = sandBaseB + glaucSpec * 0.8;
+    // Core dark Clearwater clay base: dark grey to near-black
+    const clayR = 30 + lam * 20;
+    const clayG = 33 + lam * 21;
+    const clayB = 35 + lam * 21;
 
-    const isGlaucDominant = (code === 'KCF' || code === 'KCD' || code === 'KCW' || code === 'KCB1' || code === 'KCB3');
-    const isGlaucMixed = (code === 'KCB' || code === 'KCC3' || code === 'KCC4' || code === 'KCC5');
-    const isDarkFissile = (code === 'KCE' || code === 'KCC1' || code === 'KCC6' || code === 'KCB2');
+    // Embedded dark glauconitic sand: nearly same dark value as clay, muted dark olive-greenish-grey with dark green & quartz speckles
+    const gSandR = 38 + lam * 18;
+    const gSandG = 48 + lam * 21;
+    const gSandB = 40 + lam * 17;
 
-    if (isGlaucDominant) {
-      // Natural wavy/bioturbated dark olive-green glauconitic sand with very dark clay beds & pockets
-      const bed = Math.sin(((v + dip) * (code === 'KCD' || code === 'KCB1' ? 88 : 54) + patch * 2.2) * Math.PI);
-      const sig = bed * 0.45 + (patch - 0.5) * 0.9;
-      const clayCut = code === 'KCF' ? 0.28 : code === 'KCW' ? 0.22 : 0.16;
-      const clayT = Math.max(0, Math.min(1, (sig - (clayCut - 0.10)) / 0.20));
-      mix(sR, sG, sB, clayR, clayG, clayB, clayT);
-      rough = (1 - clayT) * 195 + clayT * 142;
-      bump = 130 + (1 - clayT) * (grain - 0.5) * 44 + clayT * 8;
-    } else if (isGlaucMixed) {
-      // Very dark clay host with distinct dark olive-green glauconitic sand/silt lenses & burrowed bands
-      const sig = (patch - 0.5) * 1.1 + (lam - 0.5) * 0.85;
-      const sandCut = code === 'KCB' ? 0.04 : code === 'KCC3' ? 0.12 : 0.20;
-      const sandT = Math.max(0, Math.min(1, (sig - (sandCut - 0.09)) / 0.18));
-      mix(clayR, clayG, clayB, sR, sG, sB, sandT);
-      rough = (1 - sandT) * 145 + sandT * 188;
-      bump = 128 + sandT * (grain - 0.5) * 38;
-    } else if (isDarkFissile) {
-      // Very dark charcoal-black low-density fissile shale (KCE, KCC1, KCC6, KCB2)
-      mix(28, 31, 33, 48, 52, 54, lam);
-      if (fine > 0.83) mix(r, gg, b, 68, 86, 68, 0.5); // subtle dark-green/grey silt lamina
-      rough = 132;
-      bump = 128 + (lam - 0.5) * 16;
-    } else {
-      // KCA, KCC, KCC2: very dark stiff marine clay with thin dark olive-green glauconitic silt wisps
-      mix(34, 38, 40, 56, 61, 62, lam);
-      if (patch > 0.72 && fine > 0.62) mix(r, gg, b, sR, sG, sB, 0.65);
-      rough = 142;
-      bump = 128 + (grain - 0.5) * 20;
+    // Subtle brown oil/silty sand component (for KCB3, minor in KCB1, and KCW adjacent to McMurray)
+    const brSandR = 82 + lam * 26;
+    const brSandG = 64 + lam * 22;
+    const brSandB = 47 + lam * 17;
+
+    // Helper: add realistic dark green glauconite pellets + fine salt-and-pepper quartz speckles
+    const addGlaucSpeckles = (density) => {
+      if (grain > 1 - density * 0.65) {
+        // Dark blackish-green glauconite grain
+        r = r * 0.55 + 24 * 0.45;
+        gg = gg * 0.55 + 52 * 0.45;
+        b = b * 0.55 + 28 * 0.45;
+      } else if (grain < density * 0.35) {
+        // Fine pale quartz/silt grain glint
+        r += 24; gg += 26; b += 22;
+      }
+    };
+
+    if (code === 'KCF' || code === 'KCD') {
+      // Very dark clay with embedded dark glauconitic sand speckles built right into the dark matrix
+      const sandMask = code === 'KCD'
+        ? Math.max(0, Math.min(1, (Math.sin(((v + dip) * 85 + patch * 1.9) * Math.PI) * 0.35 + (patch - 0.45) * 1.1)))
+        : Math.max(0, Math.min(1, (patch - 0.32) * 1.65));
+      mix(clayR, clayG, clayB, gSandR, gSandG, gSandB, sandMask);
+      if (sandMask > 0.25) addGlaucSpeckles(0.34);
+      else if (grain > 0.88) addGlaucSpeckles(0.18);
+      r += (grain - 0.5) * 14; gg += (grain - 0.5) * 14; b += (grain - 0.5) * 13;
+      return [r, gg, b, 128 + sandMask * (grain - 0.5) * 44, (1 - sandMask) * 142 + sandMask * 194];
     }
-    r += (grain - 0.5) * 12; gg += (grain - 0.5) * 12; b += (grain - 0.5) * 11;
-    return [r, gg, b, bump, rough];
+
+    if (code === 'KCW') {
+      // Wabiskaw: similar to KCD/KCF (dark clay + embedded dark glauconitic sand speckles) PLUS brownish McMurray-adjacent sand streaks!
+      const gMask = Math.max(0, Math.min(1, (patch - 0.30) * 1.6));
+      const bPatch = fbmCylFast(cu, su, v + dip, 2.8, 38, seed + 47, 2);
+      const bMask = Math.max(0, Math.min(1, (bPatch - 0.56) * 2.8));
+      mix(clayR, clayG, clayB, gSandR, gSandG, gSandB, gMask);
+      if (gMask > 0.25) addGlaucSpeckles(0.32);
+      if (bMask > 0.05) {
+        mix(r, gg, b, brSandR + (grain2 - 0.5) * 18, brSandG + (grain2 - 0.5) * 15, brSandB + (grain2 - 0.5) * 12, bMask * 0.82);
+      }
+      r += (grain - 0.5) * 15; gg += (grain - 0.5) * 15; b += (grain - 0.5) * 14;
+      return [r, gg, b, 130 + Math.max(gMask, bMask) * (grain - 0.5) * 46, 182 - (1 - gMask) * 30];
+    }
+
+    if (code === 'KCB3' || code === 'KCB1') {
+      // KCB3: clayey dark matrix with embedded dark glauconitic sand + noticeable brown sand pockets/streaks
+      // KCB1: same clayey + embedded dark glauconitic sand look, with LESS brown sand
+      const gMask = Math.max(0, Math.min(1, (patch - 0.42) * 1.9));
+      const bPatch = fbmCylFast(cu, su, v + dip, 3.1, 34, seed + 53, 2);
+      const bThresh = code === 'KCB3' ? 0.54 : 0.70;
+      const bMask = Math.max(0, Math.min(1, (bPatch - bThresh) * 3.0));
+      mix(clayR, clayG, clayB, gSandR, gSandG, gSandB, gMask);
+      if (gMask > 0.20) addGlaucSpeckles(0.30);
+      if (bMask > 0.05) {
+        mix(r, gg, b, brSandR + (grain2 - 0.5) * 16, brSandG + (grain2 - 0.5) * 14, brSandB + (grain2 - 0.5) * 11, bMask * 0.78);
+      }
+      r += (grain - 0.5) * 13; gg += (grain - 0.5) * 13; b += (grain - 0.5) * 12;
+      return [r, gg, b, 128 + Math.max(gMask, bMask) * (grain - 0.5) * 38, 148 + Math.max(gMask, bMask) * 36];
+    }
+
+    if (code === 'KCB2') {
+      // Low-density high-plasticity dark clay with SHINY waxy sheen & slickensided lustre!
+      const sheen = fbmCylFast(cu, su, v + dip, 2.2, 42, seed + 17, 2);
+      mix(24, 27, 29, 46, 50, 52, lam * 0.6 + sheen * 0.4);
+      // Subtle glossy shear streak highlight
+      if (Math.abs(sheen - 0.52) < 0.06) { r += 10; gg += 11; b += 12; }
+      r += (grain - 0.5) * 7; gg += (grain - 0.5) * 7; b += (grain - 0.5) * 7;
+      // Very low roughness (58-78) => visible shiny plastic sheen in 3D lighting!
+      return [r, gg, b, 128 + (sheen - 0.5) * 20, 62 + (lam - 0.5) * 22];
+    }
+
+    if (code === 'KCC4') {
+      // KCC4: dark burrowed silty clay WITH a characteristic pale-grey cemented siltstone band built in!
+      // Place crisp competent siltstone band around v in [0.42..0.56] (repeats naturally every ~1.2m)
+      const bandPos = ((v * 1.15 + 0.1) % 1.0);
+      if (bandPos > 0.44 && bandPos < 0.57) {
+        const sBed = Math.sin((v * 110 + lam * 1.2) * Math.PI);
+        mix(124, 127, 124, 152, 154, 150, 0.5 + 0.25 * sBed);
+        r += (grain - 0.5) * 16; gg += (grain - 0.5) * 16; b += (grain - 0.5) * 15;
+        return [r, gg, b, 148 + (grain - 0.5) * 32, 214];
+      }
+      mix(clayR + 6, clayG + 7, clayB + 7, gSandR + 8, gSandG + 9, gSandB + 8, Math.max(0, (patch - 0.46) * 1.7));
+      if (patch > 0.55) addGlaucSpeckles(0.18);
+      r += (grain - 0.5) * 12; gg += (grain - 0.5) * 12; b += (grain - 0.5) * 11;
+      return [r, gg, b, 128 + (grain - 0.5) * 24, 150];
+    }
+
+    // KCE, KCC1, KCC6 (dark fissile marine clays) & KCC3, KCC5, KCC2, KCA
+    const isDarkFissile = (code === 'KCE' || code === 'KCC1' || code === 'KCC6');
+    const isSiltyKcc = (code === 'KCC3' || code === 'KCC5');
+    if (isDarkFissile) {
+      mix(26, 29, 31, 46, 50, 52, lam);
+      if (fine > 0.84) mix(r, gg, b, 68, 76, 70, 0.45);
+      r += (grain - 0.5) * 10; gg += (grain - 0.5) * 10; b += (grain - 0.5) * 10;
+      return [r, gg, b, 128 + (lam - 0.5) * 16, code === 'KCC1' ? 110 : 132];
+    }
+    if (isSiltyKcc) {
+      const sandT = Math.max(0, Math.min(1, (patch - 0.44) * 1.8));
+      mix(clayR + 10, clayG + 11, clayB + 11, gSandR + 12, gSandG + 14, gSandB + 12, sandT);
+      if (fine > 0.76) mix(r, gg, b, 118, 124, 118, 0.48);
+      if (sandT > 0.3) addGlaucSpeckles(0.18);
+      r += (grain - 0.5) * 12; gg += (grain - 0.5) * 12; b += (grain - 0.5) * 12;
+      return [r, gg, b, 128 + sandT * (grain - 0.5) * 32, 156];
+    }
+    // KCA, KCC, KCC2: dark stiff marine clay with subtle embedded dark glauconitic sand wisps
+    mix(32, 35, 37, 54, 58, 59, lam);
+    if (patch > 0.62 && fine > 0.52) {
+      mix(r, gg, b, gSandR, gSandG, gSandB, 0.65);
+      addGlaucSpeckles(0.22);
+    }
+    r += (grain - 0.5) * 11; gg += (grain - 0.5) * 11; b += (grain - 0.5) * 11;
+    return [r, gg, b, 128 + (grain - 0.5) * 20, code === 'KCA' ? 116 : 138];
   }
 
   // 5. DEVONIAN & PALEOSOLS (PSOL, PSOL_I, PSOL_J, PSOL_R, ARG, ARGMIC, MIC, BIOMIC, DW_R, COL)
@@ -727,8 +806,8 @@ function drawDiscreteOverlays(gdCtx, gbCtx, W, H, segs, tubeTop, tubeLen, seed) 
         const sandFill = rng() > 0.35;
         gdCtx.save();
         if (isKc) {
-          gdCtx.fillStyle = sandFill ? 'rgba(66,92,64,0.78)' : 'rgba(38,42,44,0.78)';
-          gdCtx.strokeStyle = 'rgba(26,28,30,0.45)';
+          gdCtx.fillStyle = sandFill ? 'rgba(54,66,55,0.72)' : 'rgba(32,35,37,0.75)';
+          gdCtx.strokeStyle = 'rgba(20,22,24,0.42)';
         } else {
           gdCtx.fillStyle = sandFill ? 'rgba(88,68,48,0.75)' : 'rgba(154,156,149,0.78)';
           gdCtx.strokeStyle = sandFill ? 'rgba(150,152,147,0.55)' : 'rgba(54,42,32,0.45)';
@@ -890,11 +969,12 @@ export function generateTubeTextures(dataset, tube) {
 }
 
 /**
- * Renders a crisp horizontal slabbed core preview swatch for the Facies Inspector Contact Sheet!
+ * Renders a crisp horizontal slabbed core preview swatch for the Facies Inspector sidebar!
+ * Compact 110x36 size renders ~4x faster and stays razor-sharp inside 78x30 list thumbnails.
  */
 export function renderFaciesSwatchCanvas(facies, { rich = true, isWater = false, isInd = false } = {}) {
-  const W = 220; // length axis (left -> right)
-  const H = 64;  // width across the slabbed core face
+  const W = 110;
+  const H = 36;
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const ctx = c.getContext('2d');
@@ -905,11 +985,9 @@ export function renderFaciesSwatchCanvas(facies, { rich = true, isWater = false,
   const seed = facies.c.split('').reduce((a, ch) => a + ch.charCodeAt(0) * 17, 31);
 
   for (let y = 0; y < H; y++) {
-    // Map vertical across the slabbed chord (-0.8..+0.8 around top of cylinder)
     const u = 0.25 + (y / H) * 0.5;
     const ang = u * Math.PI * 2;
     const cu = Math.cos(ang), su = Math.sin(ang);
-    // Subtle cylindrical edge shading so the swatch reads as a real slabbed core tube!
     const edgeShade = 1.0 - Math.pow((y / H - 0.5) * 2, 4) * 0.22;
 
     for (let x = 0; x < W; x++) {
@@ -926,7 +1004,6 @@ export function renderFaciesSwatchCanvas(facies, { rich = true, isWater = false,
   }
   ctx.putImageData(img, 0, 0);
 
-  // Rotate context 90 deg to draw discrete overlays (clasts/burrows/pebbles/fossils) cleanly along length!
   ctx.save();
   ctx.translate(0, H);
   ctx.rotate(-Math.PI / 2);
@@ -934,6 +1011,69 @@ export function renderFaciesSwatchCanvas(facies, { rich = true, isWater = false,
   ctx.restore();
 
   return c;
+}
+
+/**
+ * Generates fresh internal fracture-face textures (diffuse, bump, roughness) when breaking a core in half!
+ * Plastic/sheared clays (KCB2, KCA, KCC1, KCC2, KCC6, PGC, PSOL_J, SMS, PM) reveal gleaming striated SLICKENSIDES!
+ */
+export function generateFractureTextures(facies, { rich = true, isWater = false, isInd = false } = {}) {
+  const S = 192;
+  const diff = document.createElement('canvas'); diff.width = S; diff.height = S;
+  const dCtx = diff.getContext('2d'); const dImg = dCtx.createImageData(S, S);
+
+  const bump = document.createElement('canvas'); bump.width = S; bump.height = S;
+  const bCtx = bump.getContext('2d'); const bImg = bCtx.createImageData(S, S);
+
+  const rough = document.createElement('canvas'); rough.width = S; rough.height = S;
+  const rCtx = rough.getContext('2d'); const rImg = rCtx.createImageData(S, S);
+
+  const c = facies.c;
+  const isSlick = c === 'KCB2' || c === 'KCA' || c === 'KCC1' || c === 'KCC2' || c === 'KCC6'
+    || c === 'PGC' || c === 'PGKC' || c === 'PSOL_J' || c === 'PSOL_I' || c === 'SMS' || c === 'PM' || c === 'KCE' || c === 'PGTC';
+  const rm = { code: c, meta: facies, isInd, isWater, rich };
+  const seed = c.split('').reduce((a, ch) => a + ch.charCodeAt(0) * 19, 73);
+
+  const dd = dImg.data, bd = bImg.data, rd = rImg.data;
+  for (let y = 0; y < S; y++) {
+    const ny = y / S;
+    for (let x = 0; x < S; x++) {
+      const nx = x / S;
+      const idx = (y * S + x) * 4;
+      const grain = hash2d(x + seed, y + seed * 5);
+      const grain2 = hash2d((x >> 1) + seed, (y >> 1) + seed);
+      const ang = nx * Math.PI * 2;
+      let [r, g, b, bv, rv] = sampleFaciesPixel(rm, Math.cos(ang), Math.sin(ang), ny * 0.35, grain, grain2, seed);
+
+      if (isSlick) {
+        // Gleaming parallel-striated SLICKENSIDE shear plane!
+        const shearAxis = nx * 0.82 + ny * 0.57;
+        const crossAxis = -nx * 0.57 + ny * 0.82;
+        const stria = Math.sin((crossAxis * 145 + noise2(shearAxis * 6, crossAxis * 12) * 3.0) * Math.PI);
+        const facet = noise2(nx * 5 + seed, ny * 5);
+        const polish = Math.max(0, Math.min(1, 0.55 + stria * 0.35 + (facet - 0.5) * 0.5));
+        // Mirror-like polish glint & low roughness (28-55) across slickenside striations!
+        r += polish * 26;
+        g += polish * 28;
+        b += polish * 30;
+        bv = 128 + stria * 38 + (facet - 0.5) * 40;
+        rv = 26 + (1 - polish) * 52;
+      } else {
+        // Fresh stepped granular / hackly rock fracture relief
+        const stepF = noise2(nx * 9 + seed, ny * 9);
+        bv = 128 + (stepF - 0.5) * 95 + (grain - 0.5) * 48;
+      }
+
+      dd[idx] = clamp255(r); dd[idx + 1] = clamp255(g); dd[idx + 2] = clamp255(b); dd[idx + 3] = 255;
+      const bvc = clamp255(bv); bd[idx] = bvc; bd[idx + 1] = bvc; bd[idx + 2] = bvc; bd[idx + 3] = 255;
+      const rvc = clamp255(rv); rd[idx] = rvc; rd[idx + 1] = rvc; rd[idx + 2] = rvc; rd[idx + 3] = 255;
+    }
+  }
+
+  dCtx.putImageData(dImg, 0, 0);
+  bCtx.putImageData(bImg, 0, 0);
+  rCtx.putImageData(rImg, 0, 0);
+  return { diff, bump, rough, isSlick };
 }
 
 export function generatePvcLabelCanvas(holeId, tube) {

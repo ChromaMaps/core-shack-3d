@@ -50,9 +50,9 @@ export class CoreScene {
     this.controls.screenSpacePanning = false;
     this.controls.target.set(0, -0.01, 0.02);
     this.controls.minDistance = 0.14;
-    this.controls.maxDistance = 3.4;
+    this.controls.maxDistance = 3.6;
     this.controls.maxPolarAngle = Math.PI * 0.48;
-    this.controls.update();
+    this.fitTable();
 
     this.tool = 'cut';
     this.spacePanning = false;
@@ -344,7 +344,12 @@ export class CoreScene {
   }
 
   fitTable() {
-    this.camera.position.set(0, 0.82, 0.92);
+    const aspect = Math.max(0.75, this.camera.aspect || 1.33);
+    const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
+    const hHalfTan = Math.tan(vFovRad / 2) * aspect;
+    // Frame entire 1.50m core tubes + green/red end caps cleanly with side margin!
+    const dist = Math.max(1.18, (0.86 / hHalfTan) * 1.04);
+    this.camera.position.set(0, dist * 0.68, dist * 0.73);
     this.controls.target.set(0, -0.01, 0.02);
     this.controls.update();
   }

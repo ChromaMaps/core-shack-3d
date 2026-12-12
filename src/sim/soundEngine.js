@@ -208,6 +208,36 @@ class SoundEngine {
     osc.start(now);
     osc.stop(now + 0.09);
   }
+
+  playBreakCore(isSlick = false) {
+    const ctx = this.ensure();
+    if (!ctx || !this.noiseBuf) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const filt = ctx.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.frequency.setValueAtTime(isSlick ? 680 : 1400, now);
+    filt.frequency.exponentialRampToValueAtTime(isSlick ? 240 : 420, now + 0.16);
+    filt.Q.setValueAtTime(isSlick ? 1.4 : 2.2, now);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.16, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    src.connect(filt).connect(g).connect(ctx.destination);
+    src.start(now, Math.random(), 0.2);
+
+    // Subtle low snap pop
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isSlick ? 190 : 320, now);
+    osc.frequency.exponentialRampToValueAtTime(65, now + 0.08);
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.14, now);
+    og.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(og).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
 }
 
 export const soundEngine = new SoundEngine();
