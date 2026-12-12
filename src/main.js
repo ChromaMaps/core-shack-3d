@@ -36,6 +36,9 @@ const state = {
   dataset: null,
   tubesPerSet: 3,
   preppedView: false,
+  loupeOn: false,
+  geoScale: 'fit', // 'fit' | '100' | '50'
+  geoCenterZ: null,
   setIndex: 0,
   activeTubeIndex: 0,
   tool: 'cut',
@@ -81,16 +84,21 @@ function activeTube() {
   return state.dataset.tubes[state.activeTubeIndex] || visibleTubes()[0] || null;
 }
 
+function getGeoOpts() {
+  return { scale: state.geoScale, centerZ: state.geoCenterZ };
+}
+
 function redrawGeophysics() {
   if (!state.dataset) return;
   const vis = visibleTubes();
   const act = activeTube();
+  const opts = getGeoOpts();
   if ($('#pane-geophys').classList.contains('active')) {
-    renderGeophysicsStrip($('#geophysCanvas'), state.dataset, vis, act, state.hoverDepth, state.intervals);
+    renderGeophysicsStrip($('#geophysCanvas'), state.dataset, vis, act, state.hoverDepth, state.intervals, opts);
   }
   if (state.clipboardOpen && vis.length) {
     $('#clipRange').textContent = `${vis[0].top.toFixed(2)} - ${vis[vis.length - 1].base.toFixed(2)} m`;
-    renderGeophysicsStrip($('#clipGeophysCanvas'), state.dataset, vis, act, state.hoverDepth, state.intervals);
+    renderGeophysicsStrip($('#clipGeophysCanvas'), state.dataset, vis, act, state.hoverDepth, state.intervals, opts);
   }
 }
 
@@ -536,6 +544,7 @@ function switchSet(setIdx, forceActiveTube = null) {
   const maxSet = totalSets() - 1;
   state.setIndex = Math.max(0, Math.min(maxSet, setIdx));
   state.hoverDepth = null;
+  state.geoCenterZ = null;
   closeQuickLog();
 
   const vis = visibleTubes();
@@ -588,8 +597,9 @@ function updateTubeBar() {
     const donePrep = isPrep && scrPct >= 75;
     const pill = document.createElement('span');
     pill.className = 'pill' + (donePrep ? ' done' : '') + (isAct ? ' active-slot' : '');
-    pill.textContent = `T${t.index + 1}: ${isPrep ? `${scrPct}%` : `Cut ${cutPct}%`}`;
-    pill.title = `Tube ${t.index + 1} (${t.top.toFixed(2)} - ${t.base.toFixed(2)} m)`;
+    const recStr = (typeof t.recoveryPct === 'number' && t.recoveryPct < 99) ? ` · Rec ${t.recoveryPct}%` : '';
+    pill.textContent = `T${t.index + 1}: ${isPrep ? `${scrPct}%` : `Cut ${cutPct}%`}${recStr}`;
+    pill.title = `Tube ${t.index + 1} (${t.top.toFixed(2)} - ${t.base.toFixed(2)} m${recStr})`;
     pill.addEventListener('click', () => {
       state.activeTubeIndex = t.index;
       coreScene.setActiveTube(t.index);
@@ -1118,12 +1128,27 @@ function wireUI() {
   $('#btnResetLog').addEventListener('click', resetHoleLog);
   $('#btnExportCsvQuick')?.addEventListener('click', () => exportLogCsv(state.dataset, state.intervals, false));
 
-  // Bidirectional Geophysics Hover & Click (syncs crosshair + highlights depth directly on 3D core!)
+  // Geophysics vertical scale (Fit | 1:100 | 1:50) + scroll-wheel pan when zoomed
+  document.querySelectorAll('[data-geo-scale] .gsb').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.geoScale = btn.dataset.s;
+      const vis = visibleTubes();
+      if (state.geoScale === 'fit') state.geoCenterZ = null;
+      else if (!isFinite(state.geoCenterZ) && vis.length) {
+        const act = activeTube() || vis[0];
+        state.geoCenterZ = (act.top + act.base) / 2;
+      }
+      document.querySelectorAll('[data-geo-scale] .gsb').forEach(b => b.classList.toggle('on', b.dataset.s === state.geoScale));
+      redrawGeophysics();
+    });
+  });
+
+  // Bidirectional Geophysics Hover, Click & Wheel Pan
   const bindGeophysCanvas = (canvas) => {
     if (!canvas) return;
     canvas.addEventListener('pointermove', (e) => {
       const vis = visibleTubes();
-      const z = depthFromGeophysicsEvent(canvas, vis, e.clientY);
+      const z = depthFromGeophysicsEvent(canvas, vis, e.clientY, getGeoOpts());
       state.hoverDepth = z;
       updateHudReadout();
       redrawGeophysics();
@@ -1137,7 +1162,7 @@ function wireUI() {
     });
     canvas.addEventListener('click', (e) => {
       const vis = visibleTubes();
-      const z = depthFromGeophysicsEvent(canvas, vis, e.clientY);
+      const z = depthFromGeophysicsEvent(canvas, vis, e.clientY, getGeoOpts());
       if (z === null) return;
       const tb = vis.find(t => z >= t.top - 0.01 && z <= t.base + 0.01);
       if (tb) {
@@ -1148,6 +1173,16 @@ function wireUI() {
       const idx = state.intervals.findIndex(iv => z >= iv.top - 0.01 && z <= iv.base + 0.01);
       if (idx >= 0) selectIntervalByIndex(idx, false);
     });
+    canvas.addEventListener('wheel', (e) => {
+      if (state.geoScale === 'fit') return;
+      e.preventDefault();
+      const vis = visibleTubes();
+      if (!vis.length) return;
+      const cur = isFinite(state.geoCenterZ) ? state.geoCenterZ : (vis[0].top + vis[vis.length - 1].base) / 2;
+      const step = state.geoScale === '50' ? 0.35 : 0.65;
+      state.geoCenterZ = Math.max(vis[0].top, Math.min(vis[vis.length - 1].base, cur + (e.deltaY > 0 ? step : -step)));
+      redrawGeophysics();
+    }, { passive: false });
   };
   bindGeophysCanvas($('#geophysCanvas'));
   bindGeophysCanvas($('#clipGeophysCanvas'));
@@ -1185,10 +1220,16 @@ function wireUI() {
   $('#btnZoomOut').addEventListener('click', () => coreScene.zoomBy(1.28));
   $('#btnFitTable').addEventListener('click', () => coreScene.fitTable());
 
-  // Icon Toolbar
+  // Icon Toolbar & Hand Lens Loupe
   document.querySelectorAll('#toolDock .tool-btn[data-tool]').forEach(btn => {
     btn.addEventListener('click', () => setTool(btn.dataset.tool));
   });
+  const toggleLoupe = () => {
+    state.loupeOn = !state.loupeOn;
+    coreScene.setLoupe(state.loupeOn);
+    $('#btnLoupe')?.classList.toggle('active', state.loupeOn);
+  };
+  $('#btnLoupe')?.addEventListener('click', toggleLoupe);
   $('#btnRotateCore').addEventListener('click', () => coreScene.rollCore(Math.PI / 2));
   $('#knifeCard').addEventListener('click', () => { $('#knifeCard').style.display = 'none'; });
 
@@ -1322,7 +1363,15 @@ function wireUI() {
       redoLog();
       return;
     }
-    if (k === 'g') toggleClip();
+    if (k === '1') setTool('pan');
+    else if (k === '2') setTool('orbit');
+    else if (k === '3') setTool('cut');
+    else if (k === '4') setTool('scrape');
+    else if (k === '5') setTool('poke');
+    else if (k === '6') setTool('range');
+    else if (k === 'm') toggleLoupe();
+    else if (k === 'f') coreScene.fitTable();
+    else if (k === 'g') toggleClip();
     else if (k === 'r') coreScene.rollCore(Math.PI / 2);
     else if (e.key === '[') switchSet(state.setIndex - 1);
     else if (e.key === ']') switchSet(state.setIndex + 1);

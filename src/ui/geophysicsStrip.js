@@ -1,29 +1,77 @@
 import { sampleCurveAt, getFaciesMeta } from '../sim/coreRuns.js';
 
+const FORMATION_MAP = {
+  Q: { key: 'Q', label: 'Quaternary', color: '#4d7c42' },
+  KGR: { key: 'KGR', label: 'Grand Rapids', color: '#2b7a78' },
+  KC: { key: 'KC', label: 'Clearwater', color: '#2b6cb0' },
+  UKM: { key: 'KM', label: 'McMurray', color: '#b45309' },
+  MKM: { key: 'KM', label: 'McMurray', color: '#b45309' },
+  LKM: { key: 'KM', label: 'McMurray', color: '#b45309' },
+  DW: { key: 'DW', label: 'Devonian', color: '#6b46c1' }
+};
+
+function computeFormationTops(dataset) {
+  if (!dataset || !dataset.truth || !dataset.truth.length) return [];
+  if (dataset._formationTops) return dataset._formationTops;
+  const tops = [];
+  let prevFm = null;
+  for (const seg of dataset.truth) {
+    if (!seg.code || seg.code === 'NR') continue;
+    const z = getFaciesMeta(seg.code, dataset.scheme).z;
+    const fm = FORMATION_MAP[z];
+    if (!fm) continue;
+    if (prevFm && fm.key !== prevFm) {
+      tops.push({ depth: seg.top, label: `Top ${fm.label}`, color: fm.color });
+    }
+    prevFm = fm.key;
+  }
+  dataset._formationTops = tops;
+  return tops;
+}
+
+export function computeGeophysWindow(visibleTubes, bodyH, opts = {}) {
+  const rackTop = visibleTubes[0].top;
+  const rackBase = visibleTubes[visibleTubes.length - 1].base;
+  const padZ = 0.8;
+  const fullMin = Math.max(0, rackTop - padZ);
+  const fullMax = rackBase + padZ;
+  const scale = opts.scale || 'fit';
+  if (scale === 'fit') return { zMin: fullMin, zMax: fullMax, rackTop, rackBase };
+
+  // 1:50 (~150 px/m) or 1:100 (~75 px/m)
+  const pxPerM = scale === '50' ? 150 : 75;
+  const span = Math.max(1.8, bodyH / pxPerM);
+  const fullSpan = fullMax - fullMin;
+  if (span >= fullSpan) return { zMin: fullMin, zMax: fullMax, rackTop, rackBase };
+
+  const center = isFinite(opts.centerZ) ? opts.centerZ : (rackTop + rackBase) / 2;
+  let zMin = center - span / 2;
+  let zMax = center + span / 2;
+  if (zMin < fullMin) { zMin = fullMin; zMax = fullMin + span; }
+  if (zMax > fullMax) { zMax = fullMax; zMin = Math.max(0, fullMax - span); }
+  return { zMin, zMax, rackTop, rackBase };
+}
+
 /**
  * Maps a pointer clientY on a rendered Geophysics canvas back to depth (m).
  */
-export function depthFromGeophysicsEvent(canvas, visibleTubes, clientY) {
+export function depthFromGeophysicsEvent(canvas, visibleTubes, clientY, opts = {}) {
   if (!canvas || !visibleTubes || !visibleTubes.length) return null;
   const rect = canvas.getBoundingClientRect();
   const y = clientY - rect.top;
   const headH = 42;
   const bodyH = Math.max(1, rect.height - headH - 10);
   if (y < headH || y > rect.height - 6) return null;
-  const rackTop = visibleTubes[0].top;
-  const rackBase = visibleTubes[visibleTubes.length - 1].base;
-  const padZ = 0.8;
-  const zMin = Math.max(0, rackTop - padZ);
-  const zMax = rackBase + padZ;
+  const { zMin, zMax } = computeGeophysWindow(visibleTubes, bodyH, opts);
   const frac = Math.max(0, Math.min(1, (y - headH) / bodyH));
   return +(zMin + frac * (zMax - zMin)).toFixed(2);
 }
 
 /**
  * Renders the Weatherford-style wireline geophysics strip (GR, DEN+NPHI, Resistivity)
- * synced to the current 3-tube rack window on the core bench.
+ * synced to the current rack window on the core bench, with scale zoom & formation top markers.
  */
-export function renderGeophysicsStrip(canvas, dataset, visibleTubes, activeTube, hoverDepth, userIntervals) {
+export function renderGeophysicsStrip(canvas, dataset, visibleTubes, activeTube, hoverDepth, userIntervals, opts = {}) {
   if (!canvas || !dataset || !visibleTubes || !visibleTubes.length) return;
   const parent = canvas.parentElement;
   const W = Math.max(260, parent.clientWidth || 330);
@@ -43,11 +91,7 @@ export function renderGeophysicsStrip(canvas, dataset, visibleTubes, activeTube,
 
   const headH = 42;
   const bodyH = H - headH - 10;
-  const rackTop = visibleTubes[0].top;
-  const rackBase = visibleTubes[visibleTubes.length - 1].base;
-  const padZ = 0.8;
-  const zMin = Math.max(0, rackTop - padZ);
-  const zMax = rackBase + padZ;
+  const { zMin, zMax, rackTop, rackBase } = computeGeophysWindow(visibleTubes, bodyH, opts);
   const yOf = (z) => headH + ((z - zMin) / (zMax - zMin)) * bodyH;
 
   // Track layout: Depth | Your Core Strip | GR | DEN/NPHI | RES
@@ -178,6 +222,32 @@ export function renderGeophysicsStrip(canvas, dataset, visibleTubes, activeTube,
     g.font = '600 9px "JetBrains Mono", monospace';
     g.textAlign = 'left';
     g.fillText(`T${tb.index + 1}`, xStart + 3, y0 + 10);
+  });
+
+  // Formation Top stratigraphic markers (Quaternary, Grand Rapids, Clearwater, McMurray, Devonian)
+  const fmTops = computeFormationTops(dataset);
+  fmTops.forEach(fm => {
+    if (fm.depth < zMin || fm.depth > zMax) return;
+    const y = yOf(fm.depth);
+    g.save();
+    g.strokeStyle = fm.color;
+    g.lineWidth = 1.4;
+    g.setLineDash([5, 3]);
+    g.beginPath();
+    g.moveTo(xStart, y); g.lineTo(W - 4, y);
+    g.stroke();
+    g.setLineDash([]);
+
+    g.font = '700 9px Inter, sans-serif';
+    const tw = g.measureText(fm.label).width + 10;
+    const bx = W - tw - 6;
+    const by = Math.max(headH + 2, y - 13);
+    g.fillStyle = fm.color;
+    g.fillRect(bx, by, tw, 13);
+    g.fillStyle = '#ffffff';
+    g.textAlign = 'left';
+    g.fillText(fm.label, bx + 5, by + 9.5);
+    g.restore();
   });
 
   // User picked contacts as subtle dashed tie lines

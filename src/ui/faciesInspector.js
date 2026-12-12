@@ -4,43 +4,13 @@ import { ZONES, getFaciesList, getKnifePhysicsAt } from '../sim/coreRuns.js';
 import {
   generateTubeTextures,
   renderFaciesSwatchCanvas,
-  generateRulerCanvas,
-  generateFractureTextures
+  generateRulerCanvas
 } from '../sim/geologyTextures.js';
 import { soundEngine } from '../sim/soundEngine.js';
 
 const CORE_R = 0.050;
 const SLAB_Y = CORE_R * 0.32;
 const SPECIMEN_LEN = 0.80;
-
-// Build a clean D-shaped (2/3 slabbed) cross-section Shape for the broken fracture end faces!
-function buildSlabCrossSectionGeometry() {
-  const shape = new THREE.Shape();
-  const steps = 48;
-  // Angle on circle where y == SLAB_Y: sin(a) = SLAB_Y / CORE_R
-  const aTop = Math.asin(SLAB_Y / CORE_R);
-  // Start on right edge of flat top chord, trace counter-clockwise along bottom curved arc to left edge
-  const startA = Math.PI - aTop;
-  const endA = Math.PI * 2 + aTop;
-  for (let i = 0; i <= steps; i++) {
-    const a = startA + (i / steps) * (endA - startA);
-    const x = Math.cos(a) * CORE_R;
-    const y = Math.sin(a) * CORE_R;
-    if (i === 0) shape.moveTo(x, y);
-    else shape.lineTo(x, y);
-  }
-  shape.closePath();
-
-  const geom = new THREE.ShapeGeometry(shape, 16);
-  // Normalize UVs into [0..1] across [-CORE_R..+CORE_R]
-  const pos = geom.attributes.position;
-  const uv = geom.attributes.uv;
-  for (let i = 0; i < pos.count; i++) {
-    uv.setXY(i, (pos.getX(i) / (CORE_R * 2)) + 0.5, (pos.getY(i) / (CORE_R * 2)) + 0.5);
-  }
-  uv.needsUpdate = true;
-  return geom;
-}
 
 export class FaciesInspector {
   constructor(rootEl) {
@@ -49,17 +19,12 @@ export class FaciesInspector {
     this.zoneFilter = 'ALL';
     this.filteredList = [];
     this.selectedFacies = null;
-    this.mods = { rich: true, isWater: false, isInd: false };
+    this.mods = { rich: true, isWater: false };
     this.initialized = false;
     this.active = false;
     this.swatchCache = new Map();
     this.thumbQueueId = 0;
     this.rollTarget = 0;
-    this.broken = false;
-    this.breakAnim = 0; // 0 = joined, 1 = snapped open showing fracture/slickenside faces!
-    this.leftPivot = null;
-    this.rightPivot = null;
-    this.isCurrentSlick = false;
   }
 
   init() {
@@ -107,10 +72,10 @@ export class FaciesInspector {
     glint.position.set(0.08, 0.22, 0.42);
     this.scene.add(hemi, key, rim, glint);
 
-    // Bench top + steel cradle + PVC tray + realistic steel metric tape measure
+    // Brushed steel bench top + steel cradle + PVC tray + realistic steel metric tape measure
     const bench = new THREE.Mesh(
       new THREE.BoxGeometry(2.4, 0.06, 1.2),
-      new THREE.MeshStandardMaterial({ color: 0x37322d, roughness: 0.9 })
+      new THREE.MeshStandardMaterial({ color: 0x2f333b, roughness: 0.58, metalness: 0.34 })
     );
     bench.position.set(0, -0.09, 0);
     bench.receiveShadow = true;
@@ -151,7 +116,6 @@ export class FaciesInspector {
 
     this.specimenGroup = new THREE.Group();
     this.scene.add(this.specimenGroup);
-    this.capGeom = buildSlabCrossSectionGeometry();
 
     // Scheme switch
     this.root.querySelectorAll('#fiSchemeSeg span').forEach(sp => {
@@ -173,37 +137,18 @@ export class FaciesInspector {
       const btn = this.root.querySelector(id);
       if (btn) btn.addEventListener('click', () => { fn(); this.syncModButtons(); this.rebuildSpecimen(); });
     };
-    bindMod('#fiModRich', () => { this.mods.rich = true; this.mods.isWater = false; this.mods.isInd = false; });
-    bindMod('#fiModLean', () => { this.mods.rich = false; this.mods.isWater = false; this.mods.isInd = false; });
-    bindMod('#fiModWater', () => { this.mods.isWater = !this.mods.isWater; if (this.mods.isWater) this.mods.isInd = false; });
-    bindMod('#fiModInd', () => { this.mods.isInd = !this.mods.isInd; if (this.mods.isInd) this.mods.isWater = false; });
+    bindMod('#fiModRich', () => { this.mods.rich = true; this.mods.isWater = false; });
+    bindMod('#fiModLean', () => { this.mods.rich = false; this.mods.isWater = false; });
+    bindMod('#fiModWater', () => { this.mods.isWater = !this.mods.isWater; });
 
-    // Break Core snap-in-half toggle (reveals slickenside / fresh fracture cross-section!)
-    this.root.querySelector('#fiBtnBreak').addEventListener('click', () => {
-      if (!this.selectedFacies || this.selectedFacies.c === 'NR') return;
-      this.broken = !this.broken;
-      if (this.broken) {
-        soundEngine.playBreakCore(this.isCurrentSlick);
-        // Zoom slightly closer to inspect the broken fracture / slickenside surface cleanly
-        this.camera.position.set(0, 0.34, 0.44);
-        this.controls.target.set(0, 0.02, 0.02);
-        this.controls.update();
-      } else {
-        this.fitSpecimenCamera();
-      }
-      this.syncBreakButton();
-    });
-
-    this.root.querySelector('#fiBtnRoll').addEventListener('click', () => {
+    this.root.querySelector('#fiBtnRoll')?.addEventListener('click', () => {
       this.rollTarget += Math.PI / 2;
     });
-    this.root.querySelector('#fiBtnResetCam').addEventListener('click', () => {
+    this.root.querySelector('#fiBtnResetCam')?.addEventListener('click', () => {
       this.rollTarget = 0;
-      this.broken = false;
-      this.syncBreakButton();
       this.fitSpecimenCamera();
     });
-    this.root.querySelector('#fiBtnKnife').addEventListener('click', () => {
+    this.root.querySelector('#fiBtnKnife')?.addEventListener('click', () => {
       if (!this.selectedFacies) return;
       const mockDs = this.makeMockDataset(this.selectedFacies);
       const phys = getKnifePhysicsAt(mockDs, 0.4);
@@ -216,17 +161,17 @@ export class FaciesInspector {
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
       if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); this.stepFacies(1); }
       else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); this.stepFacies(-1); }
-      else if (e.key.toLowerCase() === 'b') { this.root.querySelector('#fiBtnBreak').click(); }
     });
 
     this.resizeObs = new ResizeObserver(() => {
       if (!this.active) return;
       const cw = this.stageEl.clientWidth || 800;
       const ch = this.stageEl.clientHeight || 600;
+      if (cw < 40 || ch < 40) return;
       this.camera.aspect = cw / ch;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(cw, ch);
-      if (!this.broken) this.fitSpecimenCamera();
+      this.fitSpecimenCamera();
     });
     this.resizeObs.observe(this.stageEl);
 
@@ -264,18 +209,14 @@ export class FaciesInspector {
     this.active = active;
     if (active) {
       this.init();
-      const cw = this.stageEl.clientWidth || 800;
-      const ch = this.stageEl.clientHeight || 600;
-      this.renderer.setSize(cw, ch);
-      if (!this.broken) this.fitSpecimenCamera();
+      requestAnimationFrame(() => {
+        if (!this.active || !this.stageEl) return;
+        const cw = this.stageEl.clientWidth || 800;
+        const ch = this.stageEl.clientHeight || 600;
+        this.renderer.setSize(cw, ch);
+        this.fitSpecimenCamera();
+      });
     }
-  }
-
-  syncBreakButton() {
-    const btn = this.root.querySelector('#fiBtnBreak');
-    if (!btn) return;
-    btn.classList.toggle('on', this.broken);
-    btn.textContent = this.broken ? 'Rejoin Core' : 'Break Core';
   }
 
   stepFacies(delta) {
@@ -286,14 +227,12 @@ export class FaciesInspector {
   }
 
   getApplicableMods(facies) {
-    if (!facies || facies.c === 'NR') return { bitumen: false, water: false, ind: false };
+    if (!facies || facies.c === 'NR') return { bitumen: false, water: false };
     const isKm = facies.z === 'UKM' || facies.z === 'MKM' || facies.z === 'LKM';
     const isSandOrHet = facies.g === 'S' || facies.g === 'SH' || facies.g === 'MH';
-    const isKc = facies.z === 'KC';
     return {
       bitumen: isKm && isSandOrHet,
-      water: isKm && isSandOrHet,
-      ind: (isKm && isSandOrHet) || isKc || facies.z === 'KGR'
+      water: isKm && isSandOrHet
     };
   }
 
@@ -301,29 +240,25 @@ export class FaciesInspector {
     const app = this.getApplicableMods(this.selectedFacies);
     if (!app.bitumen) this.mods.rich = true;
     if (!app.water) this.mods.isWater = false;
-    if (!app.ind) this.mods.isInd = false;
 
     const btnRich = this.root.querySelector('#fiModRich');
     const btnLean = this.root.querySelector('#fiModLean');
     const btnWater = this.root.querySelector('#fiModWater');
-    const btnInd = this.root.querySelector('#fiModInd');
     const sep = this.root.querySelector('#fiModSep');
 
-    btnRich.style.display = app.bitumen ? '' : 'none';
-    btnLean.style.display = app.bitumen ? '' : 'none';
-    btnWater.style.display = app.water ? '' : 'none';
-    btnInd.style.display = app.ind ? '' : 'none';
-    if (sep) sep.style.display = (app.bitumen || app.water || app.ind) ? '' : 'none';
+    if (btnRich) btnRich.style.display = app.bitumen ? '' : 'none';
+    if (btnLean) btnLean.style.display = app.bitumen ? '' : 'none';
+    if (btnWater) btnWater.style.display = app.water ? '' : 'none';
+    if (sep) sep.style.display = (app.bitumen || app.water) ? '' : 'none';
 
-    btnRich.classList.toggle('on', this.mods.rich && !this.mods.isWater && !this.mods.isInd);
-    btnLean.classList.toggle('on', !this.mods.rich && !this.mods.isWater && !this.mods.isInd);
-    btnWater.classList.toggle('on', this.mods.isWater);
-    btnInd.classList.toggle('on', this.mods.isInd);
+    if (btnRich) btnRich.classList.toggle('on', this.mods.rich && !this.mods.isWater);
+    if (btnLean) btnLean.classList.toggle('on', !this.mods.rich && !this.mods.isWater);
+    if (btnWater) btnWater.classList.toggle('on', this.mods.isWater);
   }
 
   makeMockDataset(facies) {
-    const qual = this.mods.isInd ? 'IND' : this.mods.isWater ? 'W' : '';
-    const legend = this.mods.isWater ? 'SP' : this.mods.isInd ? 'SS' : this.mods.rich ? 'ROS' : 'LOS';
+    const qual = this.mods.isWater ? 'W' : '';
+    const legend = this.mods.isWater ? 'SP' : this.mods.rich ? 'ROS' : 'LOS';
     const rt = this.mods.isWater ? 5 : this.mods.rich ? 180 : 35;
     return {
       hole: { id: 'SPECIMEN' },
@@ -361,23 +296,19 @@ export class FaciesInspector {
     while (this.specimenGroup.children.length) {
       const ch = this.specimenGroup.children.pop();
       ch.traverse(n => {
-        if (n.geometry && n.geometry !== this.capGeom) n.geometry.dispose();
+        if (n.geometry) n.geometry.dispose();
         if (n.material) {
           ['map', 'bumpMap', 'roughnessMap'].forEach(k => n.material[k]?.dispose());
           n.material.dispose();
         }
       });
     }
-    this.leftPivot = null;
-    this.rightPivot = null;
 
     if (this.selectedFacies.c === 'NR') return;
 
     const mockDs = this.makeMockDataset(this.selectedFacies);
     const tube = { top: 0, base: SPECIMEN_LEN, length: SPECIMEN_LEN };
     const pack = generateTubeTextures(mockDs, tube);
-    const fracPack = generateFractureTextures(this.selectedFacies, this.mods);
-    this.isCurrentSlick = fracPack.isSlick;
 
     const makeTex = (cv, isCol = false) => {
       const t = new THREE.CanvasTexture(cv);
@@ -398,51 +329,20 @@ export class FaciesInspector {
       metalness: 0.04
     });
 
-    const fracMat = new THREE.MeshStandardMaterial({
-      map: makeTex(fracPack.diff, true),
-      bumpMap: makeTex(fracPack.bump, false),
-      bumpScale: fracPack.isSlick ? 0.0032 : 0.0065,
-      roughnessMap: makeTex(fracPack.rough, false),
-      roughness: 1.0,
-      metalness: fracPack.isSlick ? 0.16 : 0.03,
-      side: THREE.DoubleSide
-    });
+    // Clean, seamless 0.80m 2/3-slabbed core cylinder
+    const gCyl = new THREE.CylinderGeometry(CORE_R, CORE_R, SPECIMEN_LEN, 56, 48, false);
+    const pos = gCyl.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      if (pos.getX(i) < -SLAB_Y) pos.setX(i, -SLAB_Y);
+    }
+    pos.needsUpdate = true;
+    gCyl.computeVertexNormals();
 
-    // Build TWO seamless 0.40m slabbed halves meeting at x=0 so Break Core snaps them apart cleanly!
-    const halfLen = SPECIMEN_LEN / 2;
-    const makeHalf = (v0, v1, isLeft) => {
-      const gCyl = new THREE.CylinderGeometry(CORE_R, CORE_R, halfLen, 56, 28, false);
-      const pos = gCyl.attributes.position;
-      const uv = gCyl.attributes.uv;
-      for (let i = 0; i < pos.count; i++) {
-        const ox = pos.getX(i);
-        if (ox < -SLAB_Y) pos.setX(i, -SLAB_Y);
-        uv.setY(i, v0 + uv.getY(i) * (v1 - v0));
-      }
-      pos.needsUpdate = true;
-      uv.needsUpdate = true;
-      gCyl.computeVertexNormals();
-
-      const pivot = new THREE.Group();
-      const cylMesh = new THREE.Mesh(gCyl, bodyMat);
-      cylMesh.rotation.z = -Math.PI / 2;
-      cylMesh.position.x = isLeft ? -halfLen / 2 : halfLen / 2;
-      cylMesh.castShadow = true;
-      cylMesh.receiveShadow = true;
-      pivot.add(cylMesh);
-
-      // Fresh fracture / slickenside end cap right at the interior break plane (x = 0)!
-      const cap = new THREE.Mesh(this.capGeom, fracMat);
-      cap.rotation.y = isLeft ? Math.PI / 2 : -Math.PI / 2;
-      cap.position.x = isLeft ? -0.0005 : 0.0005;
-      pivot.add(cap);
-
-      return pivot;
-    };
-
-    this.leftPivot = makeHalf(0, 0.5, true);
-    this.rightPivot = makeHalf(0.5, 1, false);
-    this.specimenGroup.add(this.leftPivot, this.rightPivot);
+    const cylMesh = new THREE.Mesh(gCyl, bodyMat);
+    cylMesh.rotation.z = -Math.PI / 2;
+    cylMesh.castShadow = true;
+    cylMesh.receiveShadow = true;
+    this.specimenGroup.add(cylMesh);
   }
 
   renderZonePills() {
@@ -547,20 +447,6 @@ export class FaciesInspector {
 
     if (this.specimenGroup) {
       this.specimenGroup.rotation.x += (this.rollTarget - this.specimenGroup.rotation.x) * 0.14;
-    }
-
-    // Smooth Break Core snap-apart & hinge-open animation!
-    const targetBreak = this.broken ? 1 : 0;
-    this.breakAnim += (targetBreak - this.breakAnim) * 0.14;
-    if (this.leftPivot && this.rightPivot) {
-      const b = this.breakAnim;
-      this.leftPivot.position.set(-b * 0.055, b * 0.022, b * 0.015);
-      this.leftPivot.rotation.y = b * 0.56;
-      this.leftPivot.rotation.z = b * 0.08;
-
-      this.rightPivot.position.set(b * 0.055, b * 0.022, b * 0.015);
-      this.rightPivot.rotation.y = -b * 0.56;
-      this.rightPivot.rotation.z = -b * 0.08;
     }
 
     this.controls.update();

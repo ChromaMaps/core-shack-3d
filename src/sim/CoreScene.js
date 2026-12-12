@@ -60,6 +60,8 @@ export class CoreScene {
     this.wetCore = false;
     this.lampBoost = false;
     this.preppedView = false;
+    this.loupeEnabled = false;
+    this.pointerPx = { x: 0, y: 0, inside: false };
     this.dataset = null;
     this.slots = [];
     this.activeTubeIndex = 0;
@@ -735,9 +737,11 @@ export class CoreScene {
     const carvableMeshes = [];
 
     const spans = this.computeSolidSpans(dataset, tube);
+    let solidLen = 0;
     for (const [z0, z1] of spans) {
       const segLen = z1 - z0;
       if (segLen < 0.015) continue;
+      solidLen += segLen;
       const midX = ((z0 + z1) / 2 - tube.top) - L / 2;
       const v0 = (z0 - tube.top) / L;
       const v1 = (z1 - tube.top) / L;
@@ -778,6 +782,31 @@ export class CoreScene {
       coreHitMeshes.push(mudMesh);
       mudMeshes.push(mudMesh);
       carvableMeshes.push(mudMesh);
+    }
+
+    // Compute recovery % and place realistic stamped wooden NR core spacer blocks in no-recovery gaps!
+    tube.recoveryPct = Math.max(0, Math.min(100, Math.round((solidLen / Math.max(0.05, L)) * 100)));
+    const nrSpans = this.computeNrSpans(dataset, tube);
+    for (const [g0, g1] of nrSpans) {
+      const gapLen = g1 - g0;
+      if (gapLen < 0.03) continue;
+      const midX = ((g0 + g1) / 2 - tube.top) - L / 2;
+      const blockW = Math.max(0.022, gapLen - 0.008);
+      const tex = this.makeSpacerBlockTexture(gapLen);
+      const woodMat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.86,
+        metalness: 0.02
+      });
+      const sideMat = new THREE.MeshStandardMaterial({ color: 0xc29e68, roughness: 0.88 });
+      const block = new THREE.Mesh(
+        new THREE.BoxGeometry(blockW, 0.034, 0.054),
+        [sideMat, sideMat, woodMat, sideMat, sideMat, sideMat]
+      );
+      block.position.set(midX, -0.014, 0);
+      block.castShadow = true;
+      block.receiveShadow = true;
+      group.add(block);
     }
 
     const fullHitGeo = new THREE.CylinderGeometry(MUD_RADIUS + 0.002, MUD_RADIUS + 0.002, L, 20, 1, true);
@@ -940,6 +969,54 @@ export class CoreScene {
     });
   }
 
+  makeSpacerBlockTexture(gapLen) {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 96;
+    const g = c.getContext('2d');
+    // Warm pine-wood core spacer block grain
+    g.fillStyle = '#cfa971';
+    g.fillRect(0, 0, c.width, c.height);
+    for (let y = 0; y < c.height; y += 3) {
+      g.fillStyle = (y % 6 === 0) ? 'rgba(95,62,28,0.14)' : 'rgba(255,238,200,0.10)';
+      g.fillRect(0, y, c.width, 2);
+    }
+    g.strokeStyle = 'rgba(70,45,20,0.45)';
+    g.lineWidth = 4;
+    g.strokeRect(2, 2, c.width - 4, c.height - 4);
+
+    // Bold black core-shack marker stencil
+    g.fillStyle = '#1b1610';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    const label = gapLen >= 0.22 ? `NR · ${gapLen.toFixed(2)}m` : 'NR';
+    g.font = 'bold 34px "JetBrains Mono", monospace';
+    g.fillText(label, c.width / 2, c.height / 2 + 1);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+  }
+
+  computeNrSpans(dataset, tube) {
+    const step = 0.02;
+    const gaps = [];
+    let curStart = null;
+    for (let z = tube.top; z <= tube.base + 0.001; z += step) {
+      const zc = Math.min(tube.base, z);
+      const seg = getTruthAt(dataset, zc + 0.005);
+      const isNR = seg && seg.code === 'NR';
+      if (isNR && curStart === null) curStart = zc;
+      if ((!isNR || zc >= tube.base - 0.001) && curStart !== null) {
+        const end = !isNR ? zc : tube.base;
+        if (end - curStart >= 0.03) gaps.push([curStart, end]);
+        curStart = null;
+      }
+    }
+    return gaps;
+  }
+
   computeSolidSpans(dataset, tube) {
     const step = 0.02;
     const spans = [];
@@ -955,7 +1032,7 @@ export class CoreScene {
         curStart = null;
       }
     }
-    return spans.length ? spans : [[tube.top, tube.base]];
+    return spans;
   }
 
   peelLid(slot = null) {
@@ -1007,6 +1084,73 @@ export class CoreScene {
     this.renderer.toneMappingExposure = this.lampBoost ? 1.38 : 1.15;
     if (this.keyLight) this.keyLight.intensity = this.lampBoost ? 1.75 : 1.4;
     if (this.inspectLight) this.inspectLight.intensity = this.lampBoost ? 0.95 : 0.55;
+  }
+
+  setLoupe(on) {
+    this.loupeEnabled = !!on;
+    const wrap = document.getElementById('loupeWrap');
+    if (wrap && !this.loupeEnabled) wrap.style.display = 'none';
+  }
+
+  renderLoupe() {
+    const wrap = document.getElementById('loupeWrap');
+    const cv = document.getElementById('loupeCanvas');
+    if (!wrap || !cv) return;
+    if (!this.loupeEnabled || !this.pointerPx.inside) {
+      wrap.style.display = 'none';
+      return;
+    }
+    const dom = this.renderer.domElement;
+    const rect = dom.getBoundingClientRect();
+    const dprX = dom.width / Math.max(1, rect.width);
+    const dprY = dom.height / Math.max(1, rect.height);
+    const size = 168;
+    const zoom = 3.4;
+    if (cv.width !== size || cv.height !== size) {
+      cv.width = size;
+      cv.height = size;
+    }
+    const g = cv.getContext('2d');
+    const srcW = (size / zoom) * dprX;
+    const srcH = (size / zoom) * dprY;
+    const sx = this.pointerPx.x * dprX - srcW / 2;
+    const sy = this.pointerPx.y * dprY - srcH / 2;
+
+    g.clearRect(0, 0, size, size);
+    g.save();
+    g.beginPath();
+    g.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2);
+    g.clip();
+    g.fillStyle = '#141518';
+    g.fillRect(0, 0, size, size);
+    g.imageSmoothingEnabled = true;
+    g.drawImage(dom, sx, sy, srcW, srcH, 0, 0, size, size);
+
+    // Subtle geological reticle crosshair + 3.4x stamp
+    g.strokeStyle = 'rgba(255, 212, 121, 0.55)';
+    g.lineWidth = 1;
+    g.beginPath();
+    g.moveTo(size / 2 - 14, size / 2); g.lineTo(size / 2 - 4, size / 2);
+    g.moveTo(size / 2 + 4, size / 2); g.lineTo(size / 2 + 14, size / 2);
+    g.moveTo(size / 2, size / 2 - 14); g.lineTo(size / 2, size / 2 - 4);
+    g.moveTo(size / 2, size / 2 + 4); g.lineTo(size / 2, size / 2 + 14);
+    g.stroke();
+
+    // Subtle glass reflection highlight
+    const grad = g.createRadialGradient(size * 0.34, size * 0.28, 6, size / 2, size / 2, size * 0.52);
+    grad.addColorStop(0, 'rgba(255,255,255,0.14)');
+    grad.addColorStop(0.55, 'rgba(255,255,255,0)');
+    grad.addColorStop(1, 'rgba(0,0,0,0.22)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, size, size);
+    g.restore();
+
+    // Position cleanly centered over the cursor (clamped inside stage)
+    const lx = Math.max(size / 2 + 8, Math.min(rect.width - size / 2 - 8, this.pointerPx.x));
+    const ly = Math.max(size / 2 + 8, Math.min(rect.height - size / 2 - 8, this.pointerPx.y));
+    wrap.style.left = `${lx}px`;
+    wrap.style.top = `${ly}px`;
+    wrap.style.display = 'block';
   }
 
   rollCore(deltaRad = Math.PI / 2) {
@@ -1143,9 +1287,17 @@ export class CoreScene {
 
     const updatePointer = (e) => {
       const rect = dom.getBoundingClientRect();
-      this.pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      this.pointerPx.x = e.clientX - rect.left;
+      this.pointerPx.y = e.clientY - rect.top;
+      this.pointerPx.inside = true;
+      this.pointer.x = (this.pointerPx.x / rect.width) * 2 - 1;
+      this.pointer.y = -(this.pointerPx.y / rect.height) * 2 + 1;
     };
+    dom.addEventListener('pointerleave', () => {
+      this.pointerPx.inside = false;
+      const wrap = document.getElementById('loupeWrap');
+      if (wrap) wrap.style.display = 'none';
+    });
 
     dom.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
@@ -1817,5 +1969,6 @@ export class CoreScene {
 
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
+    if (this.loupeEnabled) this.renderLoupe();
   };
 }

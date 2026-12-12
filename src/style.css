@@ -316,6 +316,64 @@ button, select, input, textarea { font: inherit; color: inherit; }
   cursor: pointer;
 }
 .clip-close:hover { background: rgba(255,255,255,0.2); }
+.geo-scale-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(255,255,255,0.08);
+  border: 1px solid rgba(255,255,255,0.14);
+}
+.geo-scale-seg.light {
+  background: var(--seg-bg);
+  border-color: var(--line);
+}
+.gsb {
+  border: 0;
+  background: transparent;
+  color: #b8b5ad;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.gsb:hover { color: #fff; }
+.gsb.on { background: var(--acc); color: #fff; }
+.geo-scale-seg.light .gsb { color: var(--mut); }
+.geo-scale-seg.light .gsb:hover { color: var(--ink); }
+.geo-scale-seg.light .gsb.on { background: var(--acc); color: #fff; }
+
+/* Hand Lens / Optical Magnifier Loupe */
+#loupeWrap {
+  position: absolute;
+  width: 168px;
+  height: 168px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 14;
+  border: 3px solid #d4a64a;
+  box-shadow: 0 0 0 2px rgba(20, 21, 24, 0.9), 0 14px 36px rgba(0, 0, 0, 0.62);
+  overflow: hidden;
+  background: #141518;
+}
+#loupeCanvas { display: block; width: 100%; height: 100%; }
+.loupe-badge {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #ffd479;
+  background: rgba(16, 17, 20, 0.84);
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(212, 166, 74, 0.45);
+}
 .clip-canvas-wrap { flex: 1; min-height: 0; background: #fff; }
 #clipGeophysCanvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
 
