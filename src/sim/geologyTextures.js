@@ -1109,125 +1109,153 @@ export function generatePvcLabelCanvas(holeId, tube) {
 }
 
 /**
- * Realistic Lufkin / Stanley steel metric core-shack tape measure texture.
- * High-resolution proportional ticks (cm, 5cm, 10cm, red meter badges) with brushed metallic yellow finish.
+ * High-legibility Lufkin / Stanley steel metric core-shack tape measure texture.
+ * Aspect-compensated crisp digits, high-contrast TOP/BASE end depth badges,
+ * and proportional 5mm / 1cm / 5cm / 10cm / 1m ticks.
  */
-export function generateRulerCanvas(tube) {
+export function generateRulerCanvas(tube, planeW = null, planeH = 0.052) {
   const c = document.createElement('canvas');
-  c.width = 2400;
-  c.height = 128;
+  c.width = 3072;
+  c.height = 160;
   const g = c.getContext('2d');
 
-  // Satin yellow steel tape blade gradient with realistic concave sheen
+  // Exact horizontal text scale so digits are 1:1 un-squished on any tube length (0.80m or 1.50m)
+  const physW = planeW || Math.max(0.2, tube.length || 1.5);
+  const physH = planeH || 0.052;
+  const textScaleX = Math.min(1.15, Math.max(0.55, (c.width / c.height) / (physW / physH)));
+
+  // Bright, high-contrast satin yellow steel tape blade
   const bg = g.createLinearGradient(0, 0, 0, c.height);
-  bg.addColorStop(0.0, '#c8a62d');
-  bg.addColorStop(0.08, '#ebd056');
-  bg.addColorStop(0.32, '#f5df78');
-  bg.addColorStop(0.65, '#e8cb4e');
-  bg.addColorStop(0.92, '#d9b93b');
-  bg.addColorStop(1.0, '#a88820');
+  bg.addColorStop(0.0, '#d8b738');
+  bg.addColorStop(0.06, '#f6e068');
+  bg.addColorStop(0.30, '#fff094');
+  bg.addColorStop(0.72, '#f5dc62');
+  bg.addColorStop(0.94, '#e5c644');
+  bg.addColorStop(1.0, '#b59424');
   g.fillStyle = bg;
   g.fillRect(0, 0, c.width, c.height);
 
   // Subtle horizontal brushed-metal micro-grain
-  g.fillStyle = 'rgba(255,255,255,0.08)';
-  for (let y = 14; y < c.height - 14; y += 6) g.fillRect(0, y, c.width, 1);
+  g.fillStyle = 'rgba(255,255,255,0.10)';
+  for (let y = 16; y < c.height - 16; y += 8) g.fillRect(0, y, c.width, 1.5);
 
-  // Crisp steel dark bevel lines along top & bottom edges
-  g.fillStyle = '#3c3420';
-  g.fillRect(0, 0, c.width, 3);
-  g.fillRect(0, c.height - 3, c.width, 3);
+  // Crisp dark bevel lines along top & bottom edges
+  g.fillStyle = '#2d2718';
+  g.fillRect(0, 0, c.width, 4);
+  g.fillRect(0, c.height - 4, c.width, 4);
 
   const cmCount = Math.max(1, Math.round(tube.length * 100));
-  const pxPerCm = c.width / cmCount;
-
-  // Fine 5 mm half-cm ticks (when tube length <= 1.6 m)
   const stepMm = cmCount <= 160 ? 5 : 10;
   const totalMm = cmCount * 10;
   const pxPerMm = c.width / totalMm;
 
+  // Measure high-contrast TOP and BASE end badges first so interior labels never collide with them
+  const topLabel = `${tube.top.toFixed(2)}m`;
+  const baseLabel = `${tube.base.toFixed(2)}m`;
+  g.font = '800 44px "JetBrains Mono", monospace';
+  const topBadgeW = Math.ceil((g.measureText(topLabel).width + 36) * textScaleX);
+  const baseBadgeW = Math.ceil((g.measureText(baseLabel).width + 36) * textScaleX);
+  const safeLeftPx = topBadgeW + 24;
+  const safeRightPx = c.width - baseBadgeW - 24;
+
   for (let mm = 0; mm <= totalMm; mm += stepMm) {
     const x = mm * pxPerMm;
     const absMm = Math.round(tube.top * 1000) + mm;
-    const is1000 = absMm % 1000 === 0; // whole meter!
+    const is1000 = absMm % 1000 === 0; // whole meter
     const is100 = absMm % 100 === 0;   // 10 cm
     const is50 = absMm % 50 === 0;     // 5 cm
     const is10 = absMm % 10 === 0;     // 1 cm
 
-    let tickH = 14;
-    let lw = 1.1;
-    let col = '#1b1915';
+    let tickH = 16;
+    let lw = 1.4;
+    let col = '#1b1812';
 
-    if (is1000) { tickH = 54; lw = 3.2; col = '#b22222'; }
-    else if (is100) { tickH = 44; lw = 2.6; col = '#181612'; }
-    else if (is50) { tickH = 32; lw = 2.0; col = '#1c1a15'; }
-    else if (is10) { tickH = 22; lw = 1.4; col = '#2a261e'; }
-    else { tickH = 13; lw = 0.9; col = 'rgba(30,26,18,0.6)'; }
+    if (is1000) { tickH = 62; lw = 4.4; col = '#b91c1c'; }
+    else if (is100) { tickH = 52; lw = 3.4; col = '#14120e'; }
+    else if (is50) { tickH = 38; lw = 2.6; col = '#1a1712'; }
+    else if (is10) { tickH = 26; lw = 1.8; col = '#262219'; }
+    else { tickH = 15; lw = 1.1; col = 'rgba(28,24,16,0.58)'; }
 
     g.strokeStyle = col;
     g.lineWidth = lw;
     g.beginPath();
-    g.moveTo(x, 3);
-    g.lineTo(x, 3 + tickH);
+    g.moveTo(x, 4);
+    g.lineTo(x, 4 + tickH);
     g.stroke();
 
-    // Subtle bottom mirror ticks every 10 cm
+    // Bottom alignment tick every 10 cm
     if (is100) {
       g.beginPath();
-      g.moveTo(x, c.height - 3);
-      g.lineTo(x, c.height - 15);
+      g.moveTo(x, c.height - 4);
+      g.lineTo(x, c.height - 18);
       g.stroke();
     }
 
-    // Crisp un-squished labels (canvas aspect 2400x128 vs 1.50m x 0.044m -> ~1.6x horizontal stretch on plane,
-    // so drawing with ctx.scale(0.68, 1) compensates aspect ratio for razor-sharp natural digits!)
-    if (is100 && mm >= 45 && mm <= totalMm - 45) {
+    // Interior labels (guaranteed clear of left/right end badges!)
+    if (is100 && x > safeLeftPx + 36 && x < safeRightPx - 36) {
       const meters = absMm / 1000;
       g.save();
       g.translate(x, 0);
-      g.scale(0.66, 1.0);
+      g.scale(textScaleX, 1.0);
       g.textAlign = 'center';
       if (is1000) {
-        // Red surveyor's whole-meter badge
-        g.fillStyle = '#b22222';
-        g.fillRect(-52, 58, 104, 44);
+        // High-contrast red surveyor's whole-meter badge
+        const txt = `${meters.toFixed(0)}.0m`;
+        g.font = '800 42px "JetBrains Mono", monospace';
+        const bw = g.measureText(txt).width + 26;
+        g.fillStyle = '#b91c1c';
+        g.fillRect(-bw / 2, 72, bw, 58);
+        g.strokeStyle = '#ffffff';
+        g.lineWidth = 2.5;
+        g.strokeRect(-bw / 2 + 1.5, 73.5, bw - 3, 55);
         g.fillStyle = '#ffffff';
-        g.font = '700 32px "JetBrains Mono", monospace';
-        g.fillText(`${meters.toFixed(0)}.0m`, 0, 91);
+        g.fillText(txt, 0, 115);
       } else {
         const cmPart = Math.round((absMm % 1000) / 10);
-        // Show full depth every 20 cm and crisp ".10" / ".30" on odd 10 cm ticks
         if (cmPart % 20 === 0) {
-          g.fillStyle = '#141210';
-          g.font = '700 30px "JetBrains Mono", monospace';
-          g.fillText(meters.toFixed(2), 0, 92);
+          g.fillStyle = '#11100d';
+          g.font = '800 40px "JetBrains Mono", monospace';
+          g.fillText(meters.toFixed(2), 0, 116);
         } else {
-          g.fillStyle = '#8b261d';
-          g.font = '600 24px "JetBrains Mono", monospace';
-          g.fillText(`.${String(cmPart).padStart(2, '0')}`, 0, 89);
+          g.fillStyle = '#991b1b';
+          g.font = '700 34px "JetBrains Mono", monospace';
+          g.fillText(`.${String(cmPart).padStart(2, '0')}`, 0, 113);
         }
       }
       g.restore();
     }
   }
 
-  // Crisp left/right end depth markers
+  // High-contrast TOP (left) end badge — crystal clear even zoomed out!
   g.save();
-  g.translate(10, 0);
-  g.scale(0.66, 1.0);
+  g.fillStyle = '#181a1f';
+  g.fillRect(0, 62, topBadgeW, 88);
+  g.fillStyle = '#47945e'; // Matches green TOP cap
+  g.fillRect(0, 62, 10, 88);
+  g.fillStyle = '#ffd866';
+  g.fillRect(0, 62, topBadgeW, 3);
+  g.translate(18, 0);
+  g.scale(textScaleX, 1.0);
   g.textAlign = 'left';
-  g.fillStyle = '#141210';
-  g.font = '700 27px "JetBrains Mono", monospace';
-  g.fillText(`${tube.top.toFixed(2)}m`, 0, 92);
+  g.fillStyle = '#ffffff';
+  g.font = '800 44px "JetBrains Mono", monospace';
+  g.fillText(topLabel, 0, 121);
   g.restore();
 
+  // High-contrast BASE (right) end badge — crystal clear even zoomed out!
   g.save();
-  g.translate(c.width - 10, 0);
-  g.scale(0.66, 1.0);
+  g.fillStyle = '#181a1f';
+  g.fillRect(c.width - baseBadgeW, 62, baseBadgeW, 88);
+  g.fillStyle = '#cc4b37'; // Matches red BASE cap
+  g.fillRect(c.width - 10, 62, 10, 88);
+  g.fillStyle = '#ffd866';
+  g.fillRect(c.width - baseBadgeW, 62, baseBadgeW, 3);
+  g.translate(c.width - 18, 0);
+  g.scale(textScaleX, 1.0);
   g.textAlign = 'right';
-  g.fillStyle = '#141210';
-  g.font = '700 27px "JetBrains Mono", monospace';
-  g.fillText(`${tube.base.toFixed(2)}m`, 0, 92);
+  g.fillStyle = '#ffffff';
+  g.font = '800 44px "JetBrains Mono", monospace';
+  g.fillText(baseLabel, 0, 121);
   g.restore();
 
   return c;

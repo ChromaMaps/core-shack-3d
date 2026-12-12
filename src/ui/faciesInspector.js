@@ -130,16 +130,23 @@ export class FaciesInspector {
     tray.rotation.z = -Math.PI / 2;
     this.scene.add(tray);
 
-    const rulerCanvas = generateRulerCanvas({ top: 0, base: SPECIMEN_LEN, length: SPECIMEN_LEN });
+    const rulerH = 0.054;
+    const rulerCanvas = generateRulerCanvas({ top: 0, base: SPECIMEN_LEN, length: SPECIMEN_LEN }, SPECIMEN_LEN, rulerH);
     const rulerTex = new THREE.CanvasTexture(rulerCanvas);
     rulerTex.colorSpace = THREE.SRGBColorSpace;
-    rulerTex.anisotropy = 4;
+    rulerTex.anisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy() || 8);
     const ruler = new THREE.Mesh(
-      new THREE.PlaneGeometry(SPECIMEN_LEN, 0.044),
-      new THREE.MeshStandardMaterial({ map: rulerTex, roughness: 0.45, metalness: 0.22 })
+      new THREE.PlaneGeometry(SPECIMEN_LEN, rulerH),
+      new THREE.MeshStandardMaterial({
+        map: rulerTex,
+        roughness: 0.74,
+        metalness: 0.04,
+        emissive: new THREE.Color(0x282209),
+        emissiveIntensity: 0.35
+      })
     );
-    ruler.rotation.x = -Math.PI / 2;
-    ruler.position.set(0, -0.058, 0.090);
+    ruler.rotation.x = -Math.PI / 2 + 0.14;
+    ruler.position.set(0, -0.053, 0.094);
     this.scene.add(ruler);
 
     this.specimenGroup = new THREE.Group();

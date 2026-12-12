@@ -443,10 +443,10 @@ export class CoreScene {
     const aspect = Math.max(0.75, this.camera.aspect || 1.33);
     const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
     const hHalfTan = Math.tan(vFovRad / 2) * aspect;
-    // Frame entire 1.50m core tubes + green/red end caps cleanly with side margin!
-    const dist = Math.max(1.18, (0.86 / hHalfTan) * 1.04);
-    this.camera.position.set(0, dist * 0.68, dist * 0.73);
-    this.controls.target.set(0, -0.01, 0.02);
+    // Frame all 3 full 1.50m tubes + end caps + both tape-measure end badges cleanly (including frontmost row!)
+    const dist = Math.max(1.26, (0.83 / hHalfTan) + 0.24);
+    this.camera.position.set(0, dist * 0.70, dist * 0.71);
+    this.controls.target.set(0, -0.01, 0.03);
     this.controls.update();
   }
 
@@ -598,17 +598,25 @@ export class CoreScene {
     ledBar.position.set(-L / 2 - 0.036, -0.044, 0);
     group.add(ledBar);
 
-    // Yellow metric steel tape ruler aligned accurately to [tube.top, tube.base]
-    const rulerCanvas = generateRulerCanvas(tube);
+    // High-legibility angled yellow steel tape ruler aligned accurately to [tube.top, tube.base]
+    const rulerH = 0.052;
+    const rulerCanvas = generateRulerCanvas(tube, L, rulerH);
     const rulerTex = new THREE.CanvasTexture(rulerCanvas);
     rulerTex.colorSpace = THREE.SRGBColorSpace;
-    rulerTex.anisotropy = 4;
+    rulerTex.anisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy() || 8);
     const rulerMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(L, 0.040),
-      new THREE.MeshStandardMaterial({ map: rulerTex, roughness: 0.45, metalness: 0.2 })
+      new THREE.PlaneGeometry(L, rulerH),
+      new THREE.MeshStandardMaterial({
+        map: rulerTex,
+        roughness: 0.74,
+        metalness: 0.04,
+        emissive: new THREE.Color(0x282209),
+        emissiveIntensity: 0.35
+      })
     );
-    rulerMesh.rotation.x = -Math.PI / 2;
-    rulerMesh.position.set(0, -0.053, 0.080);
+    // Gentle 9-degree tilt toward the viewer keeps digits crisp from center to both ends
+    rulerMesh.rotation.x = -Math.PI / 2 + 0.16;
+    rulerMesh.position.set(0, -0.049, 0.086);
     rulerMesh.receiveShadow = true;
     group.add(rulerMesh);
 
