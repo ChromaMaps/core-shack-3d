@@ -21,7 +21,7 @@ import {
   synthesizeCurvesFromCore
 } from './sim/fileImporters.js';
 import { renderGeophysicsStrip, depthFromGeophysicsEvent } from './ui/geophysicsStrip.js';
-import { evaluateSession, renderDebriefCanvas, exportLogCsv } from './ui/scoring.js';
+import { exportLogCsv } from './ui/scoring.js';
 import { FaciesInspector } from './ui/faciesInspector.js';
 import { Log2DView } from './ui/log2dView.js';
 import { CrossSectionView } from './ui/crossSectionView.js';
@@ -45,6 +45,7 @@ const QUICK_CHIPS_SYNCRUDE = ['11', '7', '10', '12', '21', '41', '1', '63', '26'
 const state = {
   holes: getAvailableHoles(),
   customHoles: new Map(),
+  holeDatasetCache: new Map(),
   dataset: null,
   tubesPerSet: 3,
   preppedView: false,
@@ -114,10 +115,17 @@ function buildMultiHoleEntries() {
   return state.holes
     .filter(h => !h.isMockAll)
     .map(h => {
-      const customStore = h.isCustom ? state.customHoles.get(h.id) : null;
-      const ds = (state.dataset && state.dataset.hole.id === h.id)
-        ? state.dataset
-        : loadHoleDataset(h, customStore);
+      let ds;
+      if (state.dataset && state.dataset.hole.id === h.id) {
+        ds = state.dataset;
+      } else {
+        ds = state.holeDatasetCache.get(h.id);
+        if (!ds) {
+          const customStore = h.isCustom ? state.customHoles.get(h.id) : null;
+          ds = loadHoleDataset(h, customStore);
+          state.holeDatasetCache.set(h.id, ds);
+        }
+      }
       const saved = (state.dataset && state.dataset.hole.id === h.id)
         ? state.intervals
         : loadIntervalsFromStorage(h.id);
@@ -295,11 +303,11 @@ function openQuickLog(top, base) {
   $('#qlFacies').value = existing && existing.code !== 'UNLOGGED' ? existing.code : fallbackCode;
   if (existing && existing.qual) $('#qlQual').value = existing.qual;
 
-  // Smart placement: dock near top when dragging a bottom-row tube so the selected core stays visible!
+  // Smart placement: only dock near top in 3D Core Bench when dragging a bottom-row tube
   const pop = $('#quickLogPop');
-  const slotIdx = coreScene ? coreScene.getSlotIndexForDepth(mid) : -1;
+  const slotIdx = (state.appView === 'bench' && coreScene) ? coreScene.getSlotIndexForDepth(mid) : -1;
   const visCount = visibleTubes().length;
-  const isBottomRow = visCount >= 3 && slotIdx >= visCount - (visCount >= 5 ? 2 : 1);
+  const isBottomRow = state.appView === 'bench' && visCount >= 3 && slotIdx >= visCount - (visCount >= 5 ? 2 : 1);
   pop.classList.toggle('dock-top', isBottomRow);
 
   renderQuickLogChips();
@@ -923,49 +931,6 @@ async function handleImportedFiles(fileList) {
   if (loadedCurves) setClipboardOpen(true);
 }
 
-function openDebrief() {
-  const res = evaluateSession(state.dataset, state.intervals, visibleTubes());
-  $('#debriefSub').textContent = `${state.dataset.hole.id} · ${res.z0.toFixed(2)} - ${res.z1.toFixed(2)} m`;
-
-  $('#scoreGrid').innerHTML = `
-    <div class="sc-card"><b>${Math.round(res.exactPct * 100)}%</b><span>Exact Facies Match</span></div>
-    <div class="sc-card"><b>${Math.round(res.groupPct * 100)}%</b><span>Clay / Lithology Group</span></div>
-    <div class="sc-card"><b>${res.avgContactErrCm !== null ? '+/-' + res.avgContactErrCm + ' cm' : '--'}</b><span>Contact Accuracy</span></div>
-    <div class="sc-card"><b>${Math.round(res.prepPct * 100)}%</b><span>Cut &amp; Scrape Prep</span></div>
-  `;
-
-  renderDebriefCanvas($('#debriefCanvas'), state.dataset, state.intervals, res.z0, res.z1);
-
-  const list = $('#debriefList');
-  list.innerHTML = '';
-  res.rows.forEach(r => {
-    const tMeta = getFaciesMeta(r.truth.code, state.dataset.scheme);
-    const uMeta = getFaciesMeta(r.userMainCode, state.dataset.scheme);
-    const div = document.createElement('div');
-    div.className = 'db-item ' + (r.exact ? 'hit' : 'miss');
-    const badge = r.exact
-      ? '<span class="badge ok">Exact Match</span>'
-      : r.groupMatch
-        ? '<span class="badge ok">Group Match</span>'
-        : '<span class="badge diff">Differs</span>';
-    div.innerHTML = `
-      <div class="db-top">
-        <span class="mono"><b>${r.top.toFixed(2)} - ${r.base.toFixed(2)} m</b></span>
-        ${badge}
-      </div>
-      <div class="small" style="margin-bottom:4px">
-        Your Pick: <b>${r.userMainCode === 'UNLOGGED' ? 'Unlogged' : uMeta.s}</b> &nbsp;|&nbsp;
-        Reference: <b>${tMeta.s}${r.truth.qual || ''}</b> (${tMeta.n})
-      </div>
-      <div class="muted small" style="white-space:pre-wrap">${r.truth.desc || tMeta.l || ''}</div>
-    `;
-    list.appendChild(div);
-  });
-
-  $('#debriefTip').textContent = 'Compare your logged intervals and descriptions against the reference log above.';
-  $('#debriefModal').style.display = 'flex';
-}
-
 function setAppView(view) {
   state.appView = view;
   const isBench = view === 'bench';
@@ -988,6 +953,7 @@ function setAppView(view) {
     sp.classList.toggle('on', sp.dataset.view === view);
   });
 
+  if (coreScene) coreScene.setActive(isBench);
   if (faciesInspector) faciesInspector.setActive(isInsp);
   if (log2dView) {
     log2dView.setActive(is2D);
@@ -1069,10 +1035,11 @@ function wireUI() {
     applyTheme(cur === 'light' ? 'dark' : 'light');
   });
 
-  // Collapsible right sidebar
+  // Collapsible right sidebar & 2D -> 3D shortcut
   $('#btnToggleSidebar').addEventListener('click', () => {
     $('#workspace').classList.toggle('side-collapsed');
   });
+  $('#btnLog2dTo3D')?.addEventListener('click', () => setAppView('bench'));
 
   // Wet/Dry core surface & Overhead Inspection Lamp toggles
   let wetOn = false;
@@ -1368,31 +1335,36 @@ function wireUI() {
     $('#audioIconOff').style.display = muted ? 'block' : 'none';
   });
 
-  // Debrief (modal kept available if re-enabled later)
-  $('#btnDebrief')?.addEventListener('click', openDebrief);
-  $('#closeDebrief').addEventListener('click', () => { $('#debriefModal').style.display = 'none'; });
-  $('#debriefModal').addEventListener('click', (e) => {
-    if (e.target.id === 'debriefModal') $('#debriefModal').style.display = 'none';
-  });
-  $('#btnExportCsv').addEventListener('click', () => exportLogCsv(state.dataset, state.intervals, false));
-  $('#btnExportOGC').addEventListener('click', () => exportLogCsv(state.dataset, state.intervals, true));
-
-  // Clean utility shortcuts (no numbered 1-5 steps)
+  // Clean utility shortcuts (bench-specific hotkeys only fire on Core Bench!)
   window.addEventListener('keydown', (e) => {
     const tag = (e.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
     const k = e.key.toLowerCase();
-    if ((e.ctrlKey || e.metaKey) && k === 'z') {
+    if ((state.appView === 'bench' || state.appView === 'log2d') && (e.ctrlKey || e.metaKey) && k === 'z') {
       e.preventDefault();
       if (e.shiftKey) redoLog();
       else undoLog();
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && k === 'y') {
+    if ((state.appView === 'bench' || state.appView === 'log2d') && (e.ctrlKey || e.metaKey) && k === 'y') {
       e.preventDefault();
       redoLog();
       return;
     }
+    if (e.key === 'Enter' && state.pendingRange && $('#quickLogPop').style.display !== 'none') {
+      e.preventDefault();
+      $('#qlApply').click();
+      return;
+    }
+    if (e.key === 'Escape') {
+      $('#knifeCard').style.display = 'none';
+      $('#helpPop').style.display = 'none';
+      $('#btnHelp').classList.remove('on');
+      closeQuickLog();
+      if (state.clipboardOpen) setClipboardOpen(false);
+      return;
+    }
+    if (state.appView !== 'bench') return;
     if (k === '1') setTool('pan');
     else if (k === '2') setTool('orbit');
     else if (k === '3') setTool('cut');
@@ -1405,17 +1377,6 @@ function wireUI() {
     else if (k === 'r') coreScene.rollCore(Math.PI / 2);
     else if (e.key === '[') switchSet(state.setIndex - 1);
     else if (e.key === ']') switchSet(state.setIndex + 1);
-    else if (e.key === 'Enter' && state.pendingRange && $('#quickLogPop').style.display !== 'none') {
-      e.preventDefault();
-      $('#qlApply').click();
-    } else if (e.key === 'Escape') {
-      $('#debriefModal').style.display = 'none';
-      $('#knifeCard').style.display = 'none';
-      $('#helpPop').style.display = 'none';
-      $('#btnHelp').classList.remove('on');
-      closeQuickLog();
-      if (state.clipboardOpen) setClipboardOpen(false);
-    }
   });
 }
 

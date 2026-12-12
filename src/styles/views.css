@@ -67,7 +67,7 @@
 .fmod-dark.on { background: rgba(193,95,60,0.34); border-color: var(--acc2); color: #fff; font-weight: 600; }
 
 #fiSidebar {
-  width: 350px;
+  width: 340px;
   flex: none;
   background: var(--panel);
   border-left: 1px solid var(--line);
@@ -194,6 +194,19 @@
   .score-grid { grid-template-columns: repeat(3, 1fr); }
 }
 
+/* Unified 42px secondary toolbar across 2D Log, Cross-Section, and Map */
+.view-toolbar {
+  min-height: 42px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 14px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
 /* 2D Strip-Log Mode (Non-3D) */
 #log2dWrap {
   flex: 1;
@@ -202,16 +215,7 @@
   flex-direction: column;
   background: var(--bg);
 }
-.log2d-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 7px 12px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
-  flex: none;
-}
+.log2d-bar { justify-content: space-between; }
 .log2d-readout { font-size: 11.5px; color: #ffd494; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 [data-theme="light"] .log2d-readout { color: var(--acc); }
 .log2d-ctrls { display: flex; align-items: center; gap: 7px; flex: none; }
@@ -232,16 +236,7 @@
   display: flex;
   flex-direction: column;
 }
-.sec-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  padding: 8px 14px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
-  flex: none;
-}
+.sec-bar { gap: 10px; }
 .sec-ctrl {
   display: inline-flex;
   align-items: center;
@@ -260,9 +255,9 @@
 }
 .sec-bar-right { display: flex; align-items: center; gap: 5px; margin-left: auto; }
 .sec-scroll { flex: 1; overflow: auto; background: #ffffff; }
-#secCanvas { display: block; cursor: pointer; }
+#secCanvas { display: block; }
 #secSidebar {
-  width: 280px;
+  width: 340px;
   flex: none;
   background: var(--panel);
   border-left: 1px solid var(--line);
@@ -307,16 +302,7 @@
   min-height: 0;
   background: var(--bg);
 }
-.map-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 7px;
-  padding: 7px 14px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
-  flex: none;
-}
+.map-bar { gap: 7px; }
 #mapDrawLine.on { background: var(--acc); border-color: var(--acc); color: #fff; }
 #mapBox {
   flex: 1;

@@ -155,11 +155,6 @@
         <button id="btnHelp" class="zbtn" title="Controls &amp; keyboard shortcuts">?</button>
       </div>
 
-      <!-- Sidebar Collapse / Expand Toggle Handle -->
-      <button id="btnToggleSidebar" class="side-toggle" title="Collapse / expand right panel">
-        <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
-      </button>
-
       <!-- Bottom Icon Toolbar (click any tool or press 1-6 / M / R / G) -->
       <div id="toolDock">
         <button class="tool-btn" data-tool="pan" title="Pan bench (Key 1 · or hold Space + drag / WASD anytime)">
@@ -215,18 +210,24 @@
 
     <!-- 2D Non-3D Strip-Log Stage (swaps with #stageWrap while sharing the Core Log sidebar!) -->
     <section id="log2dWrap" style="display:none">
-      <div class="log2d-bar">
+      <div class="view-toolbar log2d-bar">
         <span class="log2d-readout mono" id="log2dReadout">Hover log to inspect curves · Drag on Your Log column to log range</span>
         <div class="log2d-ctrls">
           <label class="chk-inline small"><input type="checkbox" id="log2dTruthChk" /> Ref Log</label>
           <span class="mono small muted" id="log2dScaleLbl">24 px/m</span>
           <button id="log2dZoomOut" class="btn-xs ghost" title="Zoom out vertical scale">−</button>
           <button id="log2dZoomIn" class="btn-xs ghost" title="Zoom in vertical scale">+</button>
+          <button id="btnLog2dTo3D" class="btn-xs ghost" title="Switch to 3D Core Bench">3D Bench</button>
         </div>
       </div>
       <div class="log2d-head-wrap"><canvas id="log2dHead"></canvas></div>
       <div class="log2d-scroll" id="log2dScroll"><canvas id="log2dBody"></canvas></div>
     </section>
+
+    <!-- Sidebar Collapse / Expand Toggle Handle (works in both 3D Core Bench and 2D Log!) -->
+    <button id="btnToggleSidebar" class="side-toggle" title="Collapse / expand right panel">
+      <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+    </button>
 
     <!-- Fast "Here to Here" Quick-Log Popover (shared across both 3D Core Bench and 2D Log!) -->
     <div id="quickLogPop" style="display:none">
@@ -376,42 +377,10 @@
     </aside>
   </main>
 
-  <!-- DEBRIEF / SCORE MODAL -->
-  <div id="debriefModal" class="modal" style="display:none">
-    <div class="modal-box">
-      <div class="modal-head">
-        <div>
-          <h2>Core Check &amp; Log Comparison</h2>
-          <div class="muted small" id="debriefSub"></div>
-        </div>
-        <button id="closeDebrief" class="hbtn">Close</button>
-      </div>
-
-      <div class="score-grid" id="scoreGrid"></div>
-
-      <div class="debrief-body">
-        <div class="debrief-col">
-          <h4>Side-by-Side Comparison (Your Picks vs. Reference Log)</h4>
-          <canvas id="debriefCanvas"></canvas>
-        </div>
-        <div class="debrief-col">
-          <h4>Interval Breakdown &amp; Reference Descriptions</h4>
-          <div id="debriefList" class="debrief-list"></div>
-        </div>
-      </div>
-
-      <div class="modal-foot">
-        <span class="muted small" id="debriefTip" style="flex:1"></span>
-        <button id="btnExportCsv" class="btn ghost">Export CSV</button>
-        <button id="btnExportOGC" class="btn">Export OpenGround (.csv)</button>
-      </div>
-    </div>
-  </div>
-
   <!-- CROSS-SECTION VIEW (Multi-Hole Stratigraphic Correlation A -> A') -->
   <section id="sectionView" style="display:none">
     <div id="secMain">
-      <div class="sec-bar">
+      <div class="view-toolbar sec-bar">
         <label class="sec-ctrl">Datum
           <select id="secDatum">
             <option value="elev">Elevation (m ASL)</option>
@@ -449,7 +418,7 @@
 
   <!-- ESRI WORLD IMAGERY MAP VIEW -->
   <section id="mapView" style="display:none">
-    <div class="map-bar">
+    <div class="view-toolbar map-bar">
       <button id="mapFitFH" class="btn-xs ghost">Fort Hills</button>
       <button id="mapFitSyn" class="btn-xs ghost">Syncrude</button>
       <button id="mapFitAll" class="btn-xs ghost">Fit All</button>

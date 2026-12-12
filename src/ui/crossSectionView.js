@@ -106,6 +106,14 @@ export class CrossSectionView {
       this.setSectionOrder(syn.map(h => h.id));
     });
 
+    this.canvas?.addEventListener('pointermove', (e) => {
+      const r = this.canvas.getBoundingClientRect();
+      const x = e.clientX - r.left;
+      const y = e.clientY - r.top;
+      const onHdr = y <= 64 && this.hitHeaders.some(h => x >= h.x0 && x <= h.x1);
+      this.canvas.style.cursor = onHdr ? 'pointer' : 'default';
+    });
+
     this.canvas?.addEventListener('click', (e) => {
       const r = this.canvas.getBoundingClientRect();
       const x = e.clientX - r.left;

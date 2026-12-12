@@ -137,7 +137,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .ic-sm { width: 13px; height: 13px; flex: none; }
 
 /* Workspace */
-#workspace { flex: 1; display: flex; min-height: 0; }
+#workspace { flex: 1; display: flex; min-height: 0; position: relative; }
 
 /* 3D Stage */
 #stageWrap {
@@ -413,9 +413,9 @@ button, select, input, textarea { font: inherit; color: inherit; }
 #quickLogPop {
   position: fixed;
   bottom: 84px;
-  left: calc((100vw - 365px) / 2);
+  left: calc((100vw - 340px) / 2);
   transform: translateX(-50%);
-  width: min(580px, calc(100vw - 400px));
+  width: min(580px, calc(100vw - 380px));
   background: var(--panel);
   border: 1.5px solid var(--acc);
   border-radius: 14px;
@@ -605,28 +605,29 @@ button, select, input, textarea { font: inherit; color: inherit; }
   color: #fff;
 }
 
-/* Sidebar Collapse / Expand Toggle Handle */
+/* Sidebar Collapse / Expand Toggle Handle (works in both 3D Core Bench & 2D Log) */
 .side-toggle {
   position: absolute;
   top: 50%;
-  right: 0;
+  right: 340px;
   transform: translateY(-50%);
   width: 20px;
   height: 52px;
-  border: 1px solid rgba(255,255,255,0.14);
+  border: 1px solid var(--line);
   border-right: 0;
   border-radius: 8px 0 0 8px;
-  background: rgba(22, 24, 28, 0.88);
-  color: #ccc8be;
+  background: var(--panel);
+  color: var(--mut);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 8;
-  transition: background .12s, color .12s;
+  z-index: 12;
+  transition: background .12s, color .12s, right .12s;
 }
-.side-toggle:hover { background: rgba(45, 48, 56, 0.96); color: #fff; }
+.side-toggle:hover { background: var(--hover-bg); color: var(--ink); }
 #workspace.side-collapsed #sidebar { display: none; }
+#workspace.side-collapsed .side-toggle { right: 0; }
 #workspace.side-collapsed .side-toggle svg { transform: rotate(180deg); }
 
 /* Bottom SVG Icon Toolbar */
@@ -686,9 +687,9 @@ button, select, input, textarea { font: inherit; color: inherit; }
   50% { box-shadow: 0 0 0 6px rgba(119, 212, 104, 0); }
 }
 
-/* Right Sidebar */
+/* Right Sidebar (unified 340px width across Core Bench, 2D Log, Cross-Section, and Facies Inspector) */
 #sidebar {
-  width: 365px;
+  width: 340px;
   flex: none;
   background: var(--panel);
   border-left: 1px solid var(--line);

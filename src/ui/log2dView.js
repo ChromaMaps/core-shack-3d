@@ -78,7 +78,11 @@ export class Log2DView {
     const midZ = this.dataset
       ? this.dataset.zStart + (this.scrollEl.scrollTop + this.scrollEl.clientHeight * 0.4) / this.pxPerM
       : 0;
-    this.pxPerM = Math.max(8, Math.min(96, +(this.pxPerM * factor).toFixed(1)));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const spanM = this.dataset ? Math.max(1, this.dataset.zEnd - this.dataset.zStart) : 100;
+    // Stay safely under browser 16384px max 2D canvas height
+    const maxSafePxPerM = Math.max(12, Math.floor(15200 / (spanM * dpr)));
+    this.pxPerM = Math.max(8, Math.min(Math.min(96, maxSafePxPerM), +(this.pxPerM * factor).toFixed(1)));
     if (this.scaleLabelEl) this.scaleLabelEl.textContent = `${Math.round(this.pxPerM)} px/m`;
     this.render();
     if (this.dataset) this.scrollToDepth(midZ);
@@ -219,6 +223,12 @@ export class Log2DView {
       const { y } = getPos(e);
       const z = +this.depthFromY(y).toFixed(2);
       if (this.cb.onJumpTo3D) this.cb.onJumpTo3D(z);
+    });
+
+    this.scrollEl?.addEventListener('scroll', () => {
+      if (this.headCanvas) {
+        this.headCanvas.style.transform = `translateX(${-this.scrollEl.scrollLeft}px)`;
+      }
     });
 
     this.resizeObs = new ResizeObserver(() => {

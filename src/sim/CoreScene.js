@@ -58,6 +58,7 @@ export class CoreScene {
     this.fitTable();
 
     this.tool = 'cut';
+    this.active = true;
     this.spacePanning = false;
     this.keysDown = new Set();
     this.wetCore = false;
@@ -110,7 +111,8 @@ export class CoreScene {
       pinHead: new THREE.MeshStandardMaterial({ color: 0xc15f3c, roughness: 0.3 }),
       pinHeadHover: new THREE.MeshStandardMaterial({ color: 0xffd166, emissive: 0x7a4b00, roughness: 0.25 }),
       ring: new THREE.MeshBasicMaterial({ color: 0xd97757 }),
-      ringHover: new THREE.MeshBasicMaterial({ color: 0xffd166 })
+      ringHover: new THREE.MeshBasicMaterial({ color: 0xffd166 }),
+      spacerWood: new THREE.MeshStandardMaterial({ color: 0xc29e68, roughness: 0.88 })
     };
     this.sharedGeos = {
       seamBox: new THREE.BoxGeometry(1, 0.0055, 0.0055),
@@ -625,7 +627,7 @@ export class CoreScene {
         roughness: 0.86,
         metalness: 0.02
       });
-      const sideMat = new THREE.MeshStandardMaterial({ color: 0xc29e68, roughness: 0.88 });
+      const sideMat = this.sharedMats.spacerWood;
       const block = new THREE.Mesh(
         new THREE.BoxGeometry(blockW, 0.034, 0.054),
         [sideMat, sideMat, woodMat, sideMat, sideMat, sideMat]
@@ -832,37 +834,28 @@ export class CoreScene {
     return spans;
   }
 
+  setActive(active) {
+    this.active = !!active;
+    if (!this.active) {
+      this.keysDown.clear();
+      this.spacePanning = false;
+      this.updateControlsMode();
+      renderOpticalLoupe(this.renderer.domElement, null, false);
+    } else {
+      const w = this.container.clientWidth || 800;
+      const h = this.container.clientHeight || 600;
+      this.camera.aspect = w / h;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(w, h);
+    }
+  }
+
   peelLid(slot = null) {
     const s = slot || this.getActiveSlot();
     if (!s || s.tube.lidRemoved) return;
     s.tube.lidRemoved = true;
     soundEngine.playPeelLid();
     if (this.cb.onTubeChanged) this.cb.onTubeChanged(s.tube.index);
-  }
-
-  quickPrepTube(allOnTable = false) {
-    const targets = allOnTable ? this.slots : [this.getActiveSlot()].filter(Boolean);
-    targets.forEach(s => {
-      const t = s.tube;
-      t.cutSegmentsLeft.fill(1);
-      t.cutSegmentsRight.fill(1);
-      t.cutLeft = 1;
-      t.cutRight = 1;
-      t.lidRemoved = true;
-      s.lidAnim = 1;
-      s.topLidGroup.visible = false;
-
-      t.slabProfile.fill(1);
-      this.updateSlabGeometry(s);
-
-      const g = t.scrapeMask.getContext('2d');
-      g.fillStyle = '#000000';
-      g.fillRect(0, 0, t.scrapeMask.width, t.scrapeMask.height);
-      s.scrapeAlphaTex.needsUpdate = true;
-      t.scrapeProgress = 1;
-    });
-    soundEngine.playPeelLid();
-    if (this.cb.onTubeChanged) this.cb.onTubeChanged(this.activeTubeIndex);
   }
 
   setWetCore(wet) {
@@ -1111,8 +1104,9 @@ export class CoreScene {
       else if (this.tool === 'scrape') this.handleScrapeDrag();
     });
 
-    // Spacebar hold = instant Pan in ANY tool! WASD / Arrows = smooth glide pan!
+    // Spacebar hold = instant Pan in ANY tool! WASD / Arrows = smooth glide pan (only when 3D Bench is active!)
     window.addEventListener('keydown', (e) => {
+      if (!this.active) return;
       const tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
       if (e.code === 'Space' && !this.spacePanning) {
@@ -1666,6 +1660,7 @@ export class CoreScene {
 
   animate = () => {
     this.rafId = requestAnimationFrame(this.animate);
+    if (!this.active) return;
     const dt = Math.min(0.05, this.clock.getDelta());
 
     this.applyKeyboardPan(dt);
