@@ -102,11 +102,15 @@
         </div>
       </div>
 
+      <!-- Live floating depth pill while click-dragging a range or sliding a contact pin -->
+      <div id="rangeFloatTag" style="display:none"></div>
+
       <!-- Fast "Here to Here" Quick-Log Popover (appears when you drag a depth range on a core tube) -->
       <div id="quickLogPop" style="display:none">
         <div class="ql-head">
           <span class="ql-title">Log Selected Core Interval</span>
-          <button id="qlCancel" class="mini-x" title="Cancel selection">x</button>
+          <span class="ql-hint">Click a chip to log, or press Enter</span>
+          <button id="qlCancel" class="mini-x" title="Cancel selection (Esc)">x</button>
         </div>
         <div class="ql-depths">
           <label>From (m)<input id="qlTop" type="number" step="0.05" /></label>
@@ -124,6 +128,7 @@
             <option value="C">C (Coarse)</option>
             <option value="S">S (Silty)</option>
           </select>
+          <button id="qlUnlog" class="btn ghost small" title="Clear this range back to Unlogged">Clear</button>
           <button id="qlApply" class="btn small">Apply</button>
         </div>
       </div>

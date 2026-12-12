@@ -258,13 +258,45 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .clip-canvas-wrap { flex: 1; min-height: 0; background: #fff; }
 #clipGeophysCanvas { display: block; width: 100%; height: 100%; }
 
+/* Live Floating Range / Contact Drag Pill */
+#rangeFloatTag {
+  position: absolute;
+  pointer-events: none;
+  z-index: 16;
+  background: rgba(20, 21, 24, 0.94);
+  backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(255, 209, 102, 0.78);
+  border-radius: 9px;
+  padding: 5px 10px;
+  color: #f8f6f0;
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 8px 22px rgba(0,0,0,0.46);
+  transform: translate(-50%, -100%);
+}
+#rangeFloatTag .rf-thk {
+  color: #ffd166;
+  margin-left: 7px;
+  padding-left: 7px;
+  border-left: 1px solid rgba(255,255,255,0.2);
+}
+#rangeFloatTag .rf-sub {
+  font-family: "Inter", system-ui, sans-serif;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #b8b4aa;
+  margin-left: 7px;
+}
+
 /* Fast "Here to Here" Quick-Log Popover */
 #quickLogPop {
   position: absolute;
   bottom: 84px;
   left: 50%;
   transform: translateX(-50%);
-  width: min(540px, calc(100% - 28px));
+  width: min(560px, calc(100% - 28px));
   background: var(--panel);
   border: 1.5px solid var(--acc);
   border-radius: 14px;
@@ -272,8 +304,9 @@ button, select, input, textarea { font: inherit; color: inherit; }
   box-shadow: 0 16px 46px rgba(0,0,0,0.42);
   z-index: 15;
 }
-.ql-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+.ql-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 .ql-title { font-weight: 600; font-size: 13px; color: var(--ink); }
+.ql-hint { font-size: 11px; color: var(--faint); margin-left: auto; }
 .mini-x { border: 0; background: none; color: var(--mut); cursor: pointer; font-size: 15px; padding: 0 4px; font-weight: 600; }
 .mini-x:hover { color: var(--ink); }
 .ql-depths {

@@ -68,7 +68,9 @@ export class CoreScene {
     this.isPointerDown = false;
     this.lastCutState = { slotIdx: -1, side: null, idx: -1 };
     this.lastScrapeState = { slotIdx: -1, frac: -1 };
-    this.rangeDrag = null; // { slotIdx, startDepth, curDepth }
+    this.rangeDrag = null; // { startSlotIdx, startDepth, curDepth }
+    this.contactDrag = null; // { contactIndex, slotIdx, depth, minDepth, maxDepth }
+    this.hoveredContact = null;
     this.lastMoveTime = 0;
     this.knifeRecoil = 0;
     this.knifeStainTimer = 0;
@@ -79,6 +81,8 @@ export class CoreScene {
     this.contactGroup = new THREE.Group();
     this.scene.add(this.contactGroup);
     this.intervalBarMeshes = [];
+    this.contactHandleMeshes = [];
+    this._currentIntervals = [];
 
     // Particles
     this.particles = [];
@@ -95,15 +99,18 @@ export class CoreScene {
       invisible: new THREE.MeshBasicMaterial({ visible: false }),
       pinShaft: new THREE.MeshStandardMaterial({ color: 0xf4f1ea, metalness: 0.4, roughness: 0.4 }),
       pinHead: new THREE.MeshStandardMaterial({ color: 0xc15f3c, roughness: 0.3 }),
-      ring: new THREE.MeshBasicMaterial({ color: 0xd97757 })
+      pinHeadHover: new THREE.MeshStandardMaterial({ color: 0xffd166, emissive: 0x7a4b00, roughness: 0.25 }),
+      ring: new THREE.MeshBasicMaterial({ color: 0xd97757 }),
+      ringHover: new THREE.MeshBasicMaterial({ color: 0xffd166 })
     };
     this.sharedGeos = {
       seamBox: new THREE.BoxGeometry(1, 0.0055, 0.0055),
       cap: new THREE.CylinderGeometry(PVC_RADIUS + 0.002, PVC_RADIUS + 0.002, 0.014, 24),
       led: new THREE.BoxGeometry(0.014, 0.012, 0.11),
       ring: new THREE.TorusGeometry(CORE_RADIUS + 0.003, 0.0018, 8, 32),
-      pinShaft: new THREE.CylinderGeometry(0.0012, 0.0012, 0.036, 6),
-      pinHead: new THREE.SphereGeometry(0.0048, 10, 10)
+      pinShaft: new THREE.CylinderGeometry(0.0014, 0.0014, 0.040, 6),
+      pinHead: new THREE.SphereGeometry(0.0058, 12, 12),
+      contactHit: new THREE.BoxGeometry(0.036, 0.13, 0.16)
     };
     this._sharedMatSet = new Set(Object.values(this.sharedMats));
     this._sharedGeoSet = new Set(Object.values(this.sharedGeos));
@@ -248,37 +255,123 @@ export class CoreScene {
   setupRangeBracket() {
     this.rangeGroup = new THREE.Group();
     this.rangeGroup.visible = false;
-    this.rangeHighlight = new THREE.Mesh(
-      new THREE.BoxGeometry(1, CORE_RADIUS * 2.15, CORE_RADIUS * 2.3),
-      new THREE.MeshBasicMaterial({ color: 0xd97757, transparent: true, opacity: 0.28, depthWrite: false })
-    );
-    const endMat = new THREE.MeshBasicMaterial({ color: 0xffb36b });
-    this.rangeEdgeA = new THREE.Mesh(new THREE.BoxGeometry(0.005, CORE_RADIUS * 2.35, CORE_RADIUS * 2.4), endMat);
-    this.rangeEdgeB = new THREE.Mesh(new THREE.BoxGeometry(0.005, CORE_RADIUS * 2.35, CORE_RADIUS * 2.4), endMat);
-    this.rangeGroup.add(this.rangeHighlight, this.rangeEdgeA, this.rangeEdgeB);
+    this.rangeSlotBrackets = [];
+
+    const sleeveMat = new THREE.MeshBasicMaterial({
+      color: 0xe67e45,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false
+    });
+    const railMat = new THREE.MeshBasicMaterial({
+      color: 0xffb86c,
+      transparent: true,
+      opacity: 0.92
+    });
+    const gateMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
+    const rulerTickMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
+
+    // Pre-allocate 3 reusable slot brackets (zero GPU allocation during drag!)
+    for (let i = 0; i < 3; i++) {
+      const grp = new THREE.Group();
+      grp.visible = false;
+      const sleeve = new THREE.Mesh(
+        new THREE.BoxGeometry(1, CORE_RADIUS * 2.15, CORE_RADIUS * 2.35),
+        sleeveMat
+      );
+      const frontRail = new THREE.Mesh(new THREE.BoxGeometry(1, 0.004, 0.004), railMat);
+      frontRail.position.set(0, CORE_RADIUS * 1.08, CORE_RADIUS * 1.16);
+      const backRail = new THREE.Mesh(new THREE.BoxGeometry(1, 0.004, 0.004), railMat);
+      backRail.position.set(0, CORE_RADIUS * 1.08, -CORE_RADIUS * 1.16);
+
+      const edgeA = new THREE.Mesh(new THREE.BoxGeometry(0.0055, CORE_RADIUS * 2.45, CORE_RADIUS * 2.5), gateMat);
+      const edgeB = new THREE.Mesh(new THREE.BoxGeometry(0.0055, CORE_RADIUS * 2.45, CORE_RADIUS * 2.5), gateMat);
+      // Ruler alignment pointers extending from the core to the yellow tape measure
+      const tickA = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.003, 0.075), rulerTickMat);
+      tickA.position.set(0, -0.050, 0.068);
+      const tickB = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.003, 0.075), rulerTickMat);
+      tickB.position.set(0, -0.050, 0.068);
+
+      grp.add(sleeve, frontRail, backRail, edgeA, edgeB, tickA, tickB);
+      this.rangeGroup.add(grp);
+      this.rangeSlotBrackets.push({ grp, sleeve, frontRail, backRail, edgeA, edgeB, tickA, tickB });
+    }
     this.scene.add(this.rangeGroup);
+
+    // Crisp vertical hover hairline that aligns core + tape measure in Log Range mode
+    this.rangeHairline = new THREE.Group();
+    this.rangeHairline.visible = false;
+    const hairMat = new THREE.MeshBasicMaterial({ color: 0xffd479, transparent: true, opacity: 0.88 });
+    const hairCore = new THREE.Mesh(new THREE.BoxGeometry(0.003, CORE_RADIUS * 2.35, CORE_RADIUS * 2.35), hairMat);
+    const hairTape = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.003, 0.085), hairMat);
+    hairTape.position.set(0, -0.050, 0.062);
+    this.rangeHairline.add(hairCore, hairTape);
+    this.scene.add(this.rangeHairline);
   }
 
-  showRangeBracket(slot, depthA, depthB) {
-    if (!slot) { this.rangeGroup.visible = false; return; }
-    const d0 = Math.max(slot.tube.top, Math.min(depthA, depthB));
-    const d1 = Math.min(slot.tube.base, Math.max(depthA, depthB));
-    const L = slot.tube.length;
-    const x0 = (d0 - slot.tube.top) - L / 2;
-    const x1 = (d1 - slot.tube.top) - L / 2;
-    const w = Math.max(0.008, x1 - x0);
-    const mid = (x0 + x1) / 2;
+  showRangeBracket(slotOrDepthA, depthAOrB, maybeDepthB) {
+    let dA, dB;
+    if (typeof slotOrDepthA === 'object' && slotOrDepthA !== null) {
+      dA = depthAOrB;
+      dB = maybeDepthB;
+    } else {
+      dA = slotOrDepthA;
+      dB = depthAOrB;
+    }
+    if (!isFinite(dA) || !isFinite(dB) || !this.slots.length) {
+      this.clearRangeBracket();
+      return;
+    }
+    const minD = Math.min(dA, dB);
+    const maxD = Math.max(dA, dB);
 
-    this.rangeGroup.visible = true;
-    this.rangeGroup.position.set(0, 0.004, slot.zRow);
-    this.rangeHighlight.scale.set(w, 1, 1);
-    this.rangeHighlight.position.set(mid, 0, 0);
-    this.rangeEdgeA.position.set(x0, 0, 0);
-    this.rangeEdgeB.position.set(x1, 0, 0);
+    let anyVisible = false;
+    this.rangeSlotBrackets.forEach((b, i) => {
+      const slot = this.slots[i];
+      if (!slot) { b.grp.visible = false; return; }
+      const tTop = slot.tube.top;
+      const tBase = slot.tube.base;
+      if (maxD < tTop - 0.001 || minD > tBase + 0.001) {
+        b.grp.visible = false;
+        return;
+      }
+      const d0 = Math.max(tTop, minD);
+      const d1 = Math.min(tBase, maxD);
+      const L = slot.tube.length;
+      const x0 = (d0 - tTop) - L / 2;
+      const x1 = (d1 - tTop) - L / 2;
+      const w = Math.max(0.008, x1 - x0);
+      const mid = (x0 + x1) / 2;
+
+      b.grp.visible = true;
+      b.grp.position.set(0, 0.004, slot.zRow);
+      b.sleeve.scale.set(w, 1, 1);
+      b.sleeve.position.set(mid, 0, 0);
+      b.frontRail.scale.set(w, 1, 1);
+      b.frontRail.position.x = mid;
+      b.backRail.scale.set(w, 1, 1);
+      b.backRail.position.x = mid;
+
+      const showStart = minD >= tTop - 0.005 && minD <= tBase + 0.005;
+      const showEnd = maxD >= tTop - 0.005 && maxD <= tBase + 0.005;
+      b.edgeA.visible = showStart;
+      b.tickA.visible = showStart;
+      b.edgeA.position.set(x0, 0, 0);
+      b.tickA.position.x = x0;
+      b.edgeB.visible = showEnd;
+      b.tickB.visible = showEnd;
+      b.edgeB.position.set(x1, 0, 0);
+      b.tickB.position.x = x1;
+      anyVisible = true;
+    });
+    this.rangeGroup.visible = anyVisible;
   }
 
   clearRangeBracket() {
     this.rangeGroup.visible = false;
+    if (this.rangeSlotBrackets) {
+      this.rangeSlotBrackets.forEach(b => { b.grp.visible = false; });
+    }
   }
 
   setTool(tool) {
@@ -290,7 +383,10 @@ export class CoreScene {
     if (tool === 'orbit' || tool === 'pan' || tool === 'range') {
       this.toolMeshGroup.visible = false;
     }
-    if (tool !== 'range') this.clearRangeBracket();
+    if (tool !== 'range') {
+      this.clearRangeBracket();
+      if (this.rangeHairline) this.rangeHairline.visible = false;
+    }
     this.updateCursor();
   }
 
@@ -304,7 +400,7 @@ export class CoreScene {
       cut: 'crosshair',
       scrape: 'none',
       poke: 'crosshair',
-      range: 'ew-resize'
+      range: (this.contactDrag || this.hoveredContact) ? 'ew-resize' : 'crosshair'
     };
     this.renderer.domElement.style.cursor = cursorMap[this.tool] || 'default';
   }
@@ -611,6 +707,15 @@ export class CoreScene {
     nrHitMesh.userData.slotIdx = slotIdx;
     group.add(nrHitMesh);
 
+    // Wide, forgiving hit zone covering core + cradle + yellow tape measure for effortless Log Range dragging
+    const rangeHitBox = new THREE.Mesh(
+      new THREE.BoxGeometry(L + 0.06, 0.14, 0.21),
+      this.sharedMats.invisible
+    );
+    rangeHitBox.position.set(0, 0, 0.015);
+    rangeHitBox.userData.slotIdx = slotIdx;
+    group.add(rangeHitBox);
+
     // Top PVC Half-Liner + Cut Seams (skip building top lid completely if already peeled!)
     const topLidGroup = new THREE.Group();
     let pvcTopMesh = null;
@@ -689,6 +794,7 @@ export class CoreScene {
       coreHitMeshes,
       carvableMeshes,
       nrHitMesh,
+      rangeHitBox,
       scrapeAlphaTex,
       activeLedMat,
       lidAnim: tube.lidRemoved ? 1 : 0,
@@ -798,12 +904,49 @@ export class CoreScene {
     s.tube.rotationAngle = s.targetRotX;
   }
 
+  makeIntervalBarTexture(label, bgHex, isSelected) {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 48;
+    const g = c.getContext('2d');
+    g.fillStyle = bgHex || '#cccccc';
+    g.fillRect(0, 0, c.width, c.height);
+
+    // Subtle top highlight / selection border
+    g.fillStyle = isSelected ? 'rgba(255,220,130,0.45)' : 'rgba(255,255,255,0.16)';
+    g.fillRect(0, 0, c.width, 6);
+    g.fillStyle = 'rgba(0,0,0,0.22)';
+    g.fillRect(0, c.height - 5, c.width, 5);
+
+    if (label) {
+      // Pick dark or light ink based on background luminance
+      const hex = (bgHex || '#cccccc').replace('#', '');
+      const r = parseInt(hex.slice(0, 2), 16) || 180;
+      const gr = parseInt(hex.slice(2, 4), 16) || 180;
+      const b = parseInt(hex.slice(4, 6), 16) || 180;
+      const lum = 0.299 * r + 0.587 * gr + 0.114 * b;
+      g.fillStyle = lum > 142 ? '#1a1917' : '#ffffff';
+      g.font = 'bold 26px "JetBrains Mono", monospace';
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(label, c.width / 2, c.height / 2 + 1);
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    return tex;
+  }
+
   renderContacts(intervals, selectedIndex) {
     while (this.contactGroup.children.length) {
       const c = this.contactGroup.children.pop();
       this.disposeObject3D(c);
     }
     this.intervalBarMeshes = [];
+    this.contactHandleMeshes = [];
+    this.hoveredContact = null;
+    this._currentIntervals = intervals || [];
     if (!this.slots.length || !intervals) return;
 
     this.slots.forEach(slot => {
@@ -812,18 +955,34 @@ export class CoreScene {
       const zRow = slot.zRow;
 
       intervals.forEach((iv, idx) => {
-        if (iv.base > tube.top + 0.01 && iv.base < tube.base - 0.01) {
+        // Draggable contact boundary pin (between iv and intervals[idx + 1])
+        if (idx < intervals.length - 1 && iv.base > tube.top + 0.01 && iv.base < tube.base - 0.01) {
           const x = (iv.base - tube.top) - L / 2;
+          const pinGroup = new THREE.Group();
+          pinGroup.position.set(x, 0, zRow);
+
           const ring = new THREE.Mesh(this.sharedGeos.ring, this.sharedMats.ring);
           ring.rotation.y = Math.PI / 2;
-          ring.position.set(x, 0, zRow);
-          this.contactGroup.add(ring);
+          pinGroup.add(ring);
 
           const pin = new THREE.Mesh(this.sharedGeos.pinShaft, this.sharedMats.pinShaft);
-          pin.position.set(x, CORE_RADIUS + 0.018, zRow);
+          pin.position.set(0, CORE_RADIUS + 0.019, 0);
           const head = new THREE.Mesh(this.sharedGeos.pinHead, this.sharedMats.pinHead);
-          head.position.set(x, CORE_RADIUS + 0.037, zRow);
-          this.contactGroup.add(pin, head);
+          head.position.set(0, CORE_RADIUS + 0.041, 0);
+          pinGroup.add(pin, head);
+
+          const hit = new THREE.Mesh(this.sharedGeos.contactHit, this.sharedMats.invisible);
+          hit.position.set(0, 0.015, 0);
+          hit.userData = {
+            contactIndex: idx,
+            slotIdx: slot.slotIdx,
+            pinGroup,
+            ring,
+            head
+          };
+          pinGroup.add(hit);
+          this.contactGroup.add(pinGroup);
+          this.contactHandleMeshes.push(hit);
         }
 
         // Clickable color-coded interval ribbon along back edge of each tube cradle
@@ -834,16 +993,32 @@ export class CoreScene {
           const w = b - a;
           const x = ((a + b) / 2 - tube.top) - L / 2;
           const isSel = idx === selectedIndex;
-          const bar = new THREE.Mesh(
-            new THREE.BoxGeometry(w - 0.003, isSel ? 0.010 : 0.006, isSel ? 0.022 : 0.016),
-            new THREE.MeshStandardMaterial({
+          const isLogged = iv.code && iv.code !== 'UNLOGGED';
+          const barW = Math.max(0.008, w - 0.003);
+          const barD = isSel ? 0.032 : 0.025;
+          const barH = isSel ? 0.011 : 0.007;
+
+          let mat;
+          if (isLogged && w >= 0.07) {
+            const tag = `${meta.s}${iv.qual || ''}`;
+            const tex = this.makeIntervalBarTexture(tag, meta.col || '#ccc', isSel);
+            mat = new THREE.MeshStandardMaterial({
+              map: tex,
+              emissive: isSel ? new THREE.Color(0x3a1c0e) : new THREE.Color(0x000000),
+              roughness: 0.48
+            });
+          } else {
+            mat = new THREE.MeshStandardMaterial({
               color: new THREE.Color(meta.col || '#ccc'),
               emissive: isSel ? new THREE.Color(0x4a2414) : new THREE.Color(0x000000),
               roughness: 0.55
-            })
-          );
-          bar.position.set(x, -0.047, zRow - 0.068);
+            });
+          }
+
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(barW, barH, barD), mat);
+          bar.position.set(x, -0.047, zRow - 0.072);
           bar.userData.intervalIndex = idx;
+          bar.userData.slotIdx = slot.slotIdx;
           this.contactGroup.add(bar);
           this.intervalBarMeshes.push(bar);
         }
@@ -870,9 +1045,16 @@ export class CoreScene {
       this.lastCutState = { slotIdx: -1, side: null, idx: -1 };
       this.lastScrapeState = { slotIdx: -1, frac: -1 };
 
-      // Check if clicking an existing logged interval bar to select it directly
+      // Log Range: 1) drag contact pin, 2) click interval bar, or 3) click-and-drag new range
       if (this.tool === 'range') {
         this.raycaster.setFromCamera(this.pointer, this.camera);
+        if (this.contactHandleMeshes.length) {
+          const cHit = this.raycaster.intersectObjects(this.contactHandleMeshes, false);
+          if (cHit.length) {
+            this.startContactDrag(cHit[0].object, e);
+            return;
+          }
+        }
         const barHit = this.raycaster.intersectObjects(this.intervalBarMeshes, false);
         if (barHit.length && this.cb.onSelectInterval) {
           this.cb.onSelectInterval(barHit[0].object.userData.intervalIndex, e.clientX, e.clientY);
@@ -887,7 +1069,20 @@ export class CoreScene {
       else if (this.tool === 'poke') this.handlePokeClick();
     });
 
+    dom.addEventListener('dblclick', (e) => {
+      if (this.tool !== 'range') return;
+      updatePointer(e);
+      this.raycaster.setFromCamera(this.pointer, this.camera);
+      const barHit = this.raycaster.intersectObjects(this.intervalBarMeshes, false);
+      if (barHit.length && this.cb.onEditInterval) {
+        this.cb.onEditInterval(barHit[0].object.userData.intervalIndex, e.clientX, e.clientY);
+      }
+    });
+
     window.addEventListener('pointerup', (e) => {
+      if (this.contactDrag) {
+        this.handleContactDragUp(e);
+      }
       if (this.rangeDrag) {
         this.handleRangeUp(e);
       }
@@ -899,11 +1094,18 @@ export class CoreScene {
 
     dom.addEventListener('pointermove', (e) => {
       updatePointer(e);
+      if (this.contactDrag && this.isPointerDown && !this.spacePanning) {
+        this.handleContactDragMove(e);
+        return;
+      }
+      if (this.tool === 'range' && this.rangeDrag && this.isPointerDown && !this.spacePanning) {
+        this.handleRangeMove(e);
+        return;
+      }
       this.handleHover();
       if (!this.isPointerDown || this.spacePanning) return;
       if (this.tool === 'cut') this.handleCutDrag();
       else if (this.tool === 'scrape') this.handleScrapeDrag();
-      else if (this.tool === 'range' && this.rangeDrag) this.handleRangeMove(e);
     });
 
     // Spacebar hold = instant Pan in ANY tool! WASD / Arrows = smooth glide pan!
@@ -945,41 +1147,164 @@ export class CoreScene {
     return +(Math.round(z / step) * step).toFixed(2);
   }
 
-  handleRangeDown(e) {
-    if (!this.slots.length) return;
-    this.raycaster.setFromCamera(this.pointer, this.camera);
-    const hits = this.raycaster.intersectObjects(this.slots.map(s => s.nrHitMesh), false);
-    if (!hits.length) return;
-
-    const hit = hits[0];
-    const slot = this.slots[hit.object.userData.slotIdx];
-    if (!slot) return;
-    this.selectSlot(slot);
-
-    const L = slot.tube.length;
-    const frac = Math.max(0, Math.min(1, (hit.point.x + L / 2) / L));
-    const d = this.snapDepth(slot.tube.top + frac * L, e.shiftKey);
-    this.rangeDrag = { slotIdx: slot.slotIdx, startDepth: d, curDepth: d };
-    this.showRangeBracket(slot, d, d);
-    if (this.cb.onRangePreview) this.cb.onRangePreview(d, d);
-  }
-
-  handleRangeMove(e) {
-    const slot = this.slots[this.rangeDrag.slotIdx];
-    if (!slot) return;
-    // Project pointer onto a horizontal plane through this tube's centerline for ultra-smooth dragging
+  projectBenchPoint() {
     const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const pt = new THREE.Vector3();
-    if (!this.raycaster.ray.intersectPlane(plane, pt)) return;
+    if (!this.raycaster.ray.intersectPlane(plane, pt)) return null;
+    return pt;
+  }
+
+  findClosestSlot(zCoord, maxDist = 0.145) {
+    let best = null;
+    let bestDist = maxDist;
+    for (const s of this.slots) {
+      const d = Math.abs(zCoord - s.zRow);
+      if (d < bestDist) {
+        bestDist = d;
+        best = s;
+      }
+    }
+    return best;
+  }
+
+  setHoveredContact(handle) {
+    if (this.hoveredContact === handle) return;
+    if (this.hoveredContact) {
+      const prev = this.hoveredContact.userData;
+      if (prev.ring) prev.ring.material = this.sharedMats.ring;
+      if (prev.head) {
+        prev.head.material = this.sharedMats.pinHead;
+        prev.head.scale.set(1, 1, 1);
+      }
+    }
+    this.hoveredContact = handle;
+    if (handle) {
+      const cur = handle.userData;
+      if (cur.ring) cur.ring.material = this.sharedMats.ringHover;
+      if (cur.head) {
+        cur.head.material = this.sharedMats.pinHeadHover;
+        cur.head.scale.set(1.32, 1.32, 1.32);
+      }
+    }
+    this.updateCursor();
+  }
+
+  startContactDrag(handle, e) {
+    const { contactIndex, slotIdx, pinGroup } = handle.userData;
+    const slot = this.slots[slotIdx];
+    const iv = this._currentIntervals[contactIndex];
+    const nextIv = this._currentIntervals[contactIndex + 1];
+    if (!slot || !iv || !nextIv) return;
+
+    this.selectSlot(slot);
+    this.setHoveredContact(handle);
+    if (this.rangeHairline) this.rangeHairline.visible = false;
+
+    const minDepth = Math.max(slot.tube.top + 0.02, iv.top + 0.05);
+    const maxDepth = Math.min(slot.tube.base - 0.02, nextIv.base - 0.05);
+    this.contactDrag = {
+      contactIndex,
+      slotIdx,
+      pinGroup,
+      depth: iv.base,
+      minDepth,
+      maxDepth
+    };
+    this.updateCursor();
+    if (this.cb.onContactDrag) {
+      this.cb.onContactDrag(contactIndex, iv.base, e.clientX, e.clientY);
+    }
+  }
+
+  handleContactDragMove(e) {
+    const cd = this.contactDrag;
+    const slot = this.slots[cd.slotIdx];
+    if (!slot) return;
+    const pt = this.projectBenchPoint();
+    if (!pt) return;
+
+    const L = slot.tube.length;
+    const frac = Math.max(0, Math.min(1, (pt.x + L / 2) / L));
+    const raw = this.snapDepth(slot.tube.top + frac * L, e.shiftKey);
+    const d = +Math.max(cd.minDepth, Math.min(cd.maxDepth, raw)).toFixed(2);
+    if (d !== cd.depth) {
+      cd.depth = d;
+      const x = (d - slot.tube.top) - L / 2;
+      if (cd.pinGroup) cd.pinGroup.position.x = x;
+    }
+    if (this.cb.onContactDrag) {
+      this.cb.onContactDrag(cd.contactIndex, cd.depth, e.clientX, e.clientY);
+    }
+  }
+
+  handleContactDragUp() {
+    const cd = this.contactDrag;
+    this.contactDrag = null;
+    if (!cd) return;
+    soundEngine.playPinPop();
+    if (this.cb.onContactDragEnd) {
+      this.cb.onContactDragEnd(cd.contactIndex, cd.depth);
+    }
+  }
+
+  handleRangeDown(e) {
+    if (!this.slots.length) return;
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+
+    let slot = null;
+    let hitX = 0;
+
+    // 1. Generous hit box covering core + cradle + yellow tape measure
+    const hits = this.raycaster.intersectObjects(this.slots.map(s => s.rangeHitBox), false);
+    if (hits.length) {
+      slot = this.slots[hits[0].object.userData.slotIdx];
+      hitX = hits[0].point.x;
+    } else {
+      // 2. Fallback: project onto bench plane and pick nearest tube row if within bench bounds
+      const pt = this.projectBenchPoint();
+      if (pt) {
+        const near = this.findClosestSlot(pt.z, 0.14);
+        if (near && Math.abs(pt.x) <= near.tube.length / 2 + 0.08) {
+          slot = near;
+          hitX = pt.x;
+        }
+      }
+    }
+    if (!slot) return;
+
+    this.selectSlot(slot);
+    if (this.rangeHairline) this.rangeHairline.visible = false;
+
+    const L = slot.tube.length;
+    const frac = Math.max(0, Math.min(1, (hitX + L / 2) / L));
+    const d = this.snapDepth(slot.tube.top + frac * L, e.shiftKey);
+    this.rangeDrag = { startSlotIdx: slot.slotIdx, startDepth: d, curDepth: d };
+    this.showRangeBracket(d, d);
+    if (this.cb.onRangePreview) this.cb.onRangePreview(d, d, e.clientX, e.clientY);
+  }
+
+  handleRangeMove(e) {
+    if (!this.rangeDrag || !this.slots.length) return;
+    const pt = this.projectBenchPoint();
+    if (!pt) return;
+
+    // Allow seamless cross-tube dragging across any visible tube in the 3-tube set!
+    const slot = this.findClosestSlot(pt.z, 10) || this.slots[this.rangeDrag.startSlotIdx];
+    if (!slot) return;
 
     const L = slot.tube.length;
     const frac = Math.max(0, Math.min(1, (pt.x + L / 2) / L));
     const d = this.snapDepth(slot.tube.top + frac * L, e.shiftKey);
     this.rangeDrag.curDepth = d;
-    this.showRangeBracket(slot, this.rangeDrag.startDepth, d);
+    this.showRangeBracket(this.rangeDrag.startDepth, d);
     if (this.cb.onRangePreview) {
-      this.cb.onRangePreview(Math.min(this.rangeDrag.startDepth, d), Math.max(this.rangeDrag.startDepth, d));
+      this.cb.onRangePreview(
+        Math.min(this.rangeDrag.startDepth, d),
+        Math.max(this.rangeDrag.startDepth, d),
+        e.clientX,
+        e.clientY
+      );
     }
   }
 
@@ -987,7 +1312,6 @@ export class CoreScene {
     const drag = this.rangeDrag;
     this.rangeDrag = null;
     if (!drag) return;
-    const slot = this.slots[drag.slotIdx];
     const top = Math.min(drag.startDepth, drag.curDepth);
     const base = Math.max(drag.startDepth, drag.curDepth);
     if (base - top >= 0.04) {
@@ -1008,11 +1332,27 @@ export class CoreScene {
     if (!this.slots.length) return;
     this.raycaster.setFromCamera(this.pointer, this.camera);
 
+    // Highlight draggable contact pin when hovering in Log Range mode
+    if (this.tool === 'range' && !this.spacePanning && this.contactHandleMeshes.length) {
+      const cHit = this.raycaster.intersectObjects(this.contactHandleMeshes, false);
+      if (cHit.length) {
+        this.setHoveredContact(cHit[0].object);
+        if (this.rangeHairline) this.rangeHairline.visible = false;
+        this.depthCursor.visible = false;
+        const iv = this._currentIntervals[cHit[0].object.userData.contactIndex];
+        if (iv && this.cb.onHoverDepth) this.cb.onHoverDepth(iv.base, this.slots[cHit[0].object.userData.slotIdx]?.tube.index);
+        return;
+      }
+    }
+    this.setHoveredContact(null);
+
     const targets = [];
     this.slots.forEach(s => {
       if (!s.tube.lidRemoved && this.tool === 'cut') {
         targets.push(...s.seamHitMeshes);
         if (s.pvcTopMesh) targets.push(s.pvcTopMesh);
+      } else if (this.tool === 'range') {
+        targets.push(s.rangeHitBox);
       } else {
         targets.push(s.nrHitMesh, ...s.coreHitMeshes);
       }
@@ -1028,8 +1368,17 @@ export class CoreScene {
       const frac = Math.max(0, Math.min(1, (pt.x + L / 2) / L));
       const depth = +(slot.tube.top + frac * L).toFixed(2);
 
-      this.depthCursor.visible = true;
-      this.depthCursor.position.set(pt.x, 0, slot.zRow);
+      if (this.tool === 'range' && !this.spacePanning) {
+        const snapped = this.snapDepth(depth, false);
+        const sx = (snapped - slot.tube.top) - L / 2;
+        this.rangeHairline.visible = true;
+        this.rangeHairline.position.set(sx, 0.004, slot.zRow);
+        this.depthCursor.visible = false;
+      } else {
+        if (this.rangeHairline) this.rangeHairline.visible = false;
+        this.depthCursor.visible = true;
+        this.depthCursor.position.set(pt.x, 0, slot.zRow);
+      }
       this.inspectLight.position.set(pt.x, 0.24, slot.zRow + 0.14);
 
       if (!this.spacePanning && (this.tool === 'cut' || this.tool === 'scrape' || this.tool === 'poke')) {
@@ -1051,6 +1400,7 @@ export class CoreScene {
       if (this.cb.onHoverDepth) this.cb.onHoverDepth(depth, slot.tube.index);
     } else {
       this.depthCursor.visible = false;
+      if (this.rangeHairline) this.rangeHairline.visible = false;
       this.toolMeshGroup.visible = false;
       if (this.cb.onHoverDepth) this.cb.onHoverDepth(null, null);
     }

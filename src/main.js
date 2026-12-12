@@ -144,7 +144,26 @@ function applyRangeInterval(top, base, code, qual = '', bitumen = '') {
   redrawGeophysics();
 }
 
+function showRangeFloatTag(html, clientX, clientY) {
+  const tag = $('#rangeFloatTag');
+  const stage = $('#stageWrap');
+  if (!tag || !stage || !isFinite(clientX) || !isFinite(clientY)) return;
+  const rect = stage.getBoundingClientRect();
+  const x = Math.max(96, Math.min(rect.width - 96, clientX - rect.left));
+  const y = Math.max(46, Math.min(rect.height - 24, clientY - rect.top - 16));
+  tag.innerHTML = html;
+  tag.style.left = `${x}px`;
+  tag.style.top = `${y}px`;
+  tag.style.display = 'block';
+}
+
+function hideRangeFloatTag() {
+  const tag = $('#rangeFloatTag');
+  if (tag) tag.style.display = 'none';
+}
+
 function openQuickLog(top, base) {
+  hideRangeFloatTag();
   state.pendingRange = { top, base };
   $('#qlTop').value = top.toFixed(2);
   $('#qlBase').value = base.toFixed(2);
@@ -155,12 +174,15 @@ function openQuickLog(top, base) {
   const mid = (top + base) / 2;
   const existing = state.intervals.find(iv => mid >= iv.top && mid <= iv.base);
   $('#qlFacies').value = existing && existing.code !== 'UNLOGGED' ? existing.code : 'TCS';
+  if (existing && existing.qual) $('#qlQual').value = existing.qual;
 
+  if (coreScene) coreScene.showRangeBracket(top, base);
   $('#quickLogPop').style.display = 'block';
 }
 
 function closeQuickLog() {
   state.pendingRange = null;
+  hideRangeFloatTag();
   $('#quickLogPop').style.display = 'none';
   if (coreScene) coreScene.clearRangeBracket();
 }
@@ -204,8 +226,14 @@ function initScene() {
       clearTimeout(knifeTimer);
       knifeTimer = setTimeout(() => { card.style.display = 'none'; }, 6000);
     },
-    onRangePreview: (d0, d1) => {
-      $('#hudDepth').textContent = `Range: ${d0.toFixed(2)} - ${d1.toFixed(2)} m (${(d1 - d0).toFixed(2)} m)`;
+    onRangePreview: (d0, d1, clientX, clientY) => {
+      const thk = Math.max(0, d1 - d0);
+      $('#hudDepth').textContent = `Range: ${d0.toFixed(2)} - ${d1.toFixed(2)} m (${thk.toFixed(2)} m)`;
+      showRangeFloatTag(
+        `${d0.toFixed(2)} → ${d1.toFixed(2)} m<span class="rf-thk">${thk.toFixed(2)} m</span><span class="rf-sub">Shift: 1cm</span>`,
+        clientX,
+        clientY
+      );
     },
     onRangeSelected: (top, base) => {
       openQuickLog(top, base);
@@ -214,7 +242,48 @@ function initScene() {
       // Never jump away from the current 3-tube set when clicking directly on the bench!
       selectIntervalByIndex(idx, false);
     },
+    onEditInterval: (idx) => {
+      const iv = state.intervals[idx];
+      if (!iv) return;
+      selectIntervalByIndex(idx, false);
+      openQuickLog(iv.top, iv.base);
+    },
+    onContactDrag: (contactIndex, newDepth, clientX, clientY) => {
+      const iv = state.intervals[contactIndex];
+      const nextIv = state.intervals[contactIndex + 1];
+      if (!iv || !nextIv) return;
+      iv.base = newDepth;
+      nextIv.top = newDepth;
+      const mA = getFaciesMeta(iv.code, state.dataset.scheme);
+      const mB = getFaciesMeta(nextIv.code, state.dataset.scheme);
+      const sA = iv.code === 'UNLOGGED' ? 'Unlogged' : mA.s;
+      const sB = nextIv.code === 'UNLOGGED' ? 'Unlogged' : mB.s;
+      $('#hudDepth').textContent = `Contact: ${newDepth.toFixed(2)} m (${sA} | ${sB})`;
+      showRangeFloatTag(
+        `Contact ${newDepth.toFixed(2)} m<span class="rf-thk">${sA} | ${sB}</span>`,
+        clientX,
+        clientY
+      );
+      if (state.selectedInterval === contactIndex || state.selectedInterval === contactIndex + 1) {
+        renderEditor();
+      }
+      redrawGeophysics();
+    },
+    onContactDragEnd: (contactIndex, newDepth) => {
+      hideRangeFloatTag();
+      const iv = state.intervals[contactIndex];
+      const nextIv = state.intervals[contactIndex + 1];
+      if (iv && nextIv) {
+        iv.base = newDepth;
+        nextIv.top = newDepth;
+      }
+      renderIntervalList();
+      renderEditor();
+      coreScene.renderContacts(state.intervals, state.selectedInterval);
+      redrawGeophysics();
+    },
     onClickDepthInRange: (depth) => {
+      hideRangeFloatTag();
       const idx = state.intervals.findIndex(iv => depth >= iv.top - 0.01 && depth <= iv.base + 0.01);
       if (idx >= 0) selectIntervalByIndex(idx, false);
     },
@@ -407,7 +476,7 @@ function updateHudReadout() {
   } else if (state.tool === 'poke') {
     hint = 'Click anywhere on an open core with the knife to test sound and identify the facies.';
   } else if (state.tool === 'range') {
-    hint = 'Click and drag from depth A to depth B directly on any tube to log that interval.';
+    hint = 'Click and drag across any tube (or across tubes) to log · Drag orange contact pins to adjust · Shift = 1 cm snap.';
   }
   $('#hudHint').textContent = hint;
 }
@@ -753,20 +822,35 @@ function wireUI() {
     const t = parseFloat($('#qlTop').value), b = parseFloat($('#qlBase').value);
     if (isFinite(t) && isFinite(b) && b > t) {
       $('#qlThk').textContent = `${(b - t).toFixed(2)} m`;
-      const slot = coreScene.getActiveSlot();
-      if (slot) coreScene.showRangeBracket(slot, t, b);
+      coreScene.showRangeBracket(t, b);
     }
   };
-  $('#qlTop').addEventListener('input', updQlThk);
-  $('#qlBase').addEventListener('input', updQlThk);
-  $('#qlCancel').addEventListener('click', closeQuickLog);
-  $('#qlApply').addEventListener('click', () => {
+  const submitQuickLog = () => {
     const t = parseFloat($('#qlTop').value), b = parseFloat($('#qlBase').value);
     if (!isFinite(t) || !isFinite(b) || b <= t + 0.03) {
       toast('Base depth must be deeper than Top depth.', true);
       return;
     }
     applyRangeInterval(t, b, $('#qlFacies').value, $('#qlQual').value);
+  };
+  $('#qlTop').addEventListener('input', updQlThk);
+  $('#qlBase').addEventListener('input', updQlThk);
+  $('#qlCancel').addEventListener('click', closeQuickLog);
+  $('#qlApply').addEventListener('click', submitQuickLog);
+  $('#qlUnlog').addEventListener('click', () => {
+    const t = parseFloat($('#qlTop').value), b = parseFloat($('#qlBase').value);
+    if (isFinite(t) && isFinite(b) && b > t + 0.03) {
+      applyRangeInterval(t, b, 'UNLOGGED', '');
+    }
+  });
+  $('#quickLogPop').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      submitQuickLog();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      closeQuickLog();
+    }
   });
 
   // 3-tube pagination & Prep All 3
@@ -911,7 +995,10 @@ function wireUI() {
     else if (k === 'r') coreScene.rollCore(Math.PI / 2);
     else if (e.key === '[') switchSet(state.setIndex - 1);
     else if (e.key === ']') switchSet(state.setIndex + 1);
-    else if (e.key === 'Escape') {
+    else if (e.key === 'Enter' && state.pendingRange && $('#quickLogPop').style.display !== 'none') {
+      e.preventDefault();
+      $('#qlApply').click();
+    } else if (e.key === 'Escape') {
       $('#debriefModal').style.display = 'none';
       $('#knifeCard').style.display = 'none';
       closeQuickLog();
