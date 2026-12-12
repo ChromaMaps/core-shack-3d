@@ -243,20 +243,8 @@ button, select, input, textarea { font: inherit; color: inherit; }
   cursor: pointer;
 }
 .clip-close:hover { background: rgba(255,255,255,0.2); }
-.clip-shift-bar {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 7px 9px;
-  background: var(--soft);
-  border-bottom: 1px solid var(--line);
-  font-size: 11px;
-  white-space: nowrap;
-}
-.clip-shift-bar .chk-inline, .clip-shift-bar .shift-val { white-space: nowrap; flex: none; }
-.clip-shift-bar input[type=range] { flex: 1; accent-color: var(--acc); min-width: 50px; }
 .clip-canvas-wrap { flex: 1; min-height: 0; background: #fff; }
-#clipGeophysCanvas { display: block; width: 100%; height: 100%; }
+#clipGeophysCanvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
 
 /* Live Floating Range / Contact Drag Pill */
 #rangeFloatTag {
@@ -296,13 +284,50 @@ button, select, input, textarea { font: inherit; color: inherit; }
   bottom: 84px;
   left: 50%;
   transform: translateX(-50%);
-  width: min(560px, calc(100% - 28px));
+  width: min(580px, calc(100% - 28px));
   background: var(--panel);
   border: 1.5px solid var(--acc);
   border-radius: 14px;
   padding: 12px 14px;
   box-shadow: 0 16px 46px rgba(0,0,0,0.42);
   z-index: 15;
+}
+#quickLogPop.dock-top {
+  bottom: auto;
+  top: 76px;
+}
+.ql-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.ql-zones {
+  display: flex;
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.qzt {
+  border: 1px solid var(--line);
+  background: var(--soft);
+  color: var(--mut);
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.qzt:hover { color: var(--ink); border-color: #cfc9bc; }
+.qzt.on { background: var(--acc); border-color: var(--acc); color: #fff; font-weight: 600; }
+#qlSearch {
+  flex: 1;
+  min-width: 100px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: #fff;
+  font-size: 11.5px;
 }
 .ql-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
 .ql-title { font-weight: 600; font-size: 13px; color: var(--ink); }
@@ -518,8 +543,15 @@ button, select, input, textarea { font: inherit; color: inherit; }
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 6px;
   margin-bottom: 4px;
 }
+.log-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.btn-xs:disabled { opacity: 0.38; cursor: not-allowed; }
 .seg.sm span { padding: 2px 8px; font-size: 11px; }
 
 /* Interval List */
@@ -608,21 +640,6 @@ button, select, input, textarea { font: inherit; color: inherit; }
 .btn-xs { font-size: 11px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
 .btn-xs:hover { background: #f3f1ea; }
 
-/* Depth Shift Simulator Box */
-.shift-box {
-  margin-top: 8px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 9px 10px;
-  background: var(--soft);
-}
-.shift-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
-.chk-inline { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; cursor: pointer; }
-.chk-inline input { accent-color: var(--acc); }
-.shift-val { font-size: 12px; font-weight: 600; color: var(--acc); }
-.shift-controls { display: flex; align-items: center; gap: 6px; }
-.shift-controls input[type=range] { flex: 1; accent-color: var(--acc); }
-
 #geophysWrap {
   position: relative;
   flex: 1;
@@ -633,7 +650,7 @@ button, select, input, textarea { font: inherit; color: inherit; }
   overflow: hidden;
   background: #fff;
 }
-#geophysCanvas { display: block; width: 100%; height: 100%; }
+#geophysCanvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
 
 /* Facies Chart */
 #chartSearch {

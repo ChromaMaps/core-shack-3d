@@ -61,11 +61,13 @@ export function evaluateSession(dataset, userIntervals, fallbackTubes = null) {
     contactCount++;
   }
 
-  // Core prep completion (cut + scraped across all tubes in session)
-  const prepAvg = dataset.tubes.reduce((acc, t) => {
+  // Core prep completion (evaluated only on tubes overlapping the logged/active depth window [z0, z1])
+  const scopedTubes = dataset.tubes.filter(t => t.base > z0 + 0.01 && t.top < z1 - 0.01);
+  const prepPool = scopedTubes.length ? scopedTubes : (fallbackTubes && fallbackTubes.length ? fallbackTubes : dataset.tubes);
+  const prepAvg = prepPool.reduce((acc, t) => {
     const cut = t.lidRemoved ? 1 : (t.cutLeft + t.cutRight) * 0.4;
     return acc + (cut * 0.4 + t.scrapeProgress * 0.6);
-  }, 0) / Math.max(1, dataset.tubes.length);
+  }, 0) / Math.max(1, prepPool.length);
 
   // Per truth-interval breakdown
   const truthInRange = dataset.truth

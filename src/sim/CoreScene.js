@@ -84,8 +84,9 @@ export class CoreScene {
     this.contactHandleMeshes = [];
     this._currentIntervals = [];
 
-    // Particles
+    // Particles (cached materials by hex color to prevent GPU material leaks)
     this.particles = [];
+    this.particleMatCache = new Map();
     this.chipGeo = new THREE.BoxGeometry(0.0055, 0.0032, 0.0075);
 
     // Shared static materials & geometries (avoids creating 192+ materials on every tube-set switch!)
@@ -1601,8 +1602,40 @@ export class CoreScene {
     }
   }
 
+  getSlotIndexForDepth(depth) {
+    if (!isFinite(depth)) return -1;
+    return this.slots.findIndex(s => depth >= s.tube.top - 0.01 && depth <= s.tube.base + 0.01);
+  }
+
+  setExternalHoverDepth(depth) {
+    if (depth === null || !isFinite(depth)) {
+      this.depthCursor.visible = false;
+      if (this.rangeHairline) this.rangeHairline.visible = false;
+      return;
+    }
+    const slot = this.slots.find(s => depth >= s.tube.top - 0.01 && depth <= s.tube.base + 0.01);
+    if (!slot) {
+      this.depthCursor.visible = false;
+      if (this.rangeHairline) this.rangeHairline.visible = false;
+      return;
+    }
+    const L = slot.tube.length;
+    const x = Math.max(-L / 2, Math.min(L / 2, (depth - slot.tube.top) - L / 2));
+    if (this.rangeHairline) {
+      this.rangeHairline.visible = true;
+      this.rangeHairline.position.set(x, 0.004, slot.zRow);
+    }
+    this.depthCursor.visible = true;
+    this.depthCursor.position.set(x, 0, slot.zRow);
+    this.inspectLight.position.set(x, 0.24, slot.zRow + 0.14);
+  }
+
   spawnParticles(pos, hexColor, count = 4) {
-    const mat = new THREE.MeshStandardMaterial({ color: hexColor, roughness: 0.85 });
+    let mat = this.particleMatCache.get(hexColor);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({ color: hexColor, roughness: 0.85 });
+      this.particleMatCache.set(hexColor, mat);
+    }
     for (let i = 0; i < count; i++) {
       const m = new THREE.Mesh(this.chipGeo, mat);
       m.position.copy(pos);

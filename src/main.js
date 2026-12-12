@@ -17,7 +17,7 @@ import {
   autoPickFromCurves,
   synthesizeCurvesFromCore
 } from './sim/fileImporters.js';
-import { renderGeophysicsStrip } from './ui/geophysicsStrip.js';
+import { renderGeophysicsStrip, depthFromGeophysicsEvent } from './ui/geophysicsStrip.js';
 import { evaluateSession, renderDebriefCanvas, exportLogCsv } from './ui/scoring.js';
 import { FaciesInspector } from './ui/faciesInspector.js';
 
@@ -25,7 +25,11 @@ const $ = (sel) => document.querySelector(sel);
 const TUBES_PER_SET = 3;
 
 const QUICK_CHIPS_SUNCOR = ['TCS', 'TCTF', 'TFS', 'TFM', 'TCB', 'FCF', 'FCPBS', 'FCPBM', 'FP', 'PM', 'SMS', 'COAL', 'ARG', 'MIC', 'NR'];
+const QUICK_CHIPS_QUAT = ['HO', 'HC', 'HA', 'HD', 'PLLB', 'PLLS', 'PFS', 'PFSG', 'PFG', 'PGTS', 'PGT', 'PGTC', 'PGC', 'KGR', 'NR'];
+const QUICK_CHIPS_KC = ['KCG', 'KCF', 'KCD', 'KCC6', 'KCC5', 'KCC4', 'KCC3', 'KCC2', 'KCC1', 'KCB3', 'KCB2', 'KCB1', 'KCA', 'KCW', 'NR'];
+const QUICK_CHIPS_DW = ['MIC', 'BIOMIC', 'ARG', 'CLAY', 'MARL', 'COL', 'NR'];
 const QUICK_CHIPS_SYNCRUDE = ['11', '7', '10', '12', '21', '41', '1', '63', '26', '95', '96', 'NR'];
+const STORAGE_PREFIX = 'coreShack3d_log_v1_';
 
 const state = {
   holes: getAvailableHoles(),
@@ -39,7 +43,12 @@ const state = {
   logFilter: 'set', // 'set' | 'all'
   hoverDepth: null,
   clipboardOpen: false,
-  pendingRange: null // { top, base }
+  pendingRange: null, // { top, base }
+  qlZone: 'AUTO',
+  recentFacies: [],
+  undoStack: [],
+  redoStack: [],
+  _contactDragSaved: false
 };
 
 let coreScene = null;
@@ -92,6 +101,107 @@ function setClipboardOpen(open) {
   if (open) redrawGeophysics();
 }
 
+function cloneIntervals(list) {
+  return (list || []).map(iv => ({ ...iv }));
+}
+
+function updateUndoButtons() {
+  const u = $('#btnUndoLog');
+  const r = $('#btnRedoLog');
+  if (u) u.disabled = state.undoStack.length === 0;
+  if (r) r.disabled = state.redoStack.length === 0;
+}
+
+function saveIntervalsToStorage() {
+  if (!state.dataset || state.dataset.isMockAll) return;
+  try {
+    localStorage.setItem(STORAGE_PREFIX + state.dataset.hole.id, JSON.stringify(state.intervals));
+  } catch { /* ignore storage quota errors */ }
+}
+
+function loadIntervalsFromStorage(holeId) {
+  try {
+    const raw = localStorage.getItem(STORAGE_PREFIX + holeId);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length && parsed.every(iv => isFinite(iv.top) && isFinite(iv.base))) {
+      return parsed;
+    }
+  } catch { /* ignore corrupt storage */ }
+  return null;
+}
+
+function pushUndoSnapshot() {
+  state.undoStack.push({
+    intervals: cloneIntervals(state.intervals),
+    selectedInterval: state.selectedInterval
+  });
+  if (state.undoStack.length > 50) state.undoStack.shift();
+  state.redoStack = [];
+  updateUndoButtons();
+}
+
+function undoLog() {
+  if (!state.undoStack.length) return;
+  state.redoStack.push({
+    intervals: cloneIntervals(state.intervals),
+    selectedInterval: state.selectedInterval
+  });
+  const snap = state.undoStack.pop();
+  state.intervals = snap.intervals;
+  state.selectedInterval = Math.min(snap.selectedInterval, Math.max(0, state.intervals.length - 1));
+  saveIntervalsToStorage();
+  updateUndoButtons();
+  renderIntervalList();
+  renderEditor();
+  coreScene.renderContacts(state.intervals, state.selectedInterval);
+  redrawGeophysics();
+  toast('Undid last log change');
+}
+
+function redoLog() {
+  if (!state.redoStack.length) return;
+  state.undoStack.push({
+    intervals: cloneIntervals(state.intervals),
+    selectedInterval: state.selectedInterval
+  });
+  const snap = state.redoStack.pop();
+  state.intervals = snap.intervals;
+  state.selectedInterval = Math.min(snap.selectedInterval, Math.max(0, state.intervals.length - 1));
+  saveIntervalsToStorage();
+  updateUndoButtons();
+  renderIntervalList();
+  renderEditor();
+  coreScene.renderContacts(state.intervals, state.selectedInterval);
+  redrawGeophysics();
+  toast('Redid log change');
+}
+
+function resetHoleLog() {
+  if (!state.dataset) return;
+  pushUndoSnapshot();
+  state.intervals = [{
+    top: state.dataset.zStart,
+    base: state.dataset.zEnd,
+    code: 'UNLOGGED',
+    qual: '',
+    bitumen: '',
+    desc: ''
+  }];
+  state.selectedInterval = 0;
+  try { localStorage.removeItem(STORAGE_PREFIX + state.dataset.hole.id); } catch {}
+  renderIntervalList();
+  renderEditor();
+  coreScene.renderContacts(state.intervals, state.selectedInterval);
+  redrawGeophysics();
+  toast('Cleared log for this hole (Ctrl+Z to undo)');
+}
+
+function recordRecentFacies(code) {
+  if (!code || code === 'UNLOGGED') return;
+  state.recentFacies = [code, ...state.recentFacies.filter(c => c !== code)].slice(0, 6);
+}
+
 /**
  * Cleanly writes a logged interval [top, base] into state.intervals,
  * trimming/splitting any overlapping intervals so depths stay contiguous and non-overlapping.
@@ -100,6 +210,8 @@ function applyRangeInterval(top, base, code, qual = '', bitumen = '') {
   const d0 = +Math.min(top, base).toFixed(2);
   const d1 = +Math.max(top, base).toFixed(2);
   if (d1 - d0 < 0.04) return;
+  pushUndoSnapshot();
+  recordRecentFacies(code);
 
   const next = [];
   for (const iv of state.intervals) {
@@ -135,6 +247,7 @@ function applyRangeInterval(top, base, code, qual = '', bitumen = '') {
   state.intervals = clean;
   state.selectedInterval = state.intervals.findIndex(iv => d0 >= iv.top - 0.01 && d1 <= iv.base + 0.01);
   if (state.selectedInterval < 0) state.selectedInterval = 0;
+  saveIntervalsToStorage();
 
   closeQuickLog();
   renderIntervalList();
@@ -169,15 +282,23 @@ function openQuickLog(top, base) {
   $('#qlBase').value = base.toFixed(2);
   $('#qlThk').textContent = `${(base - top).toFixed(2)} m`;
   $('#qlQual').value = '';
+  $('#qlSearch').value = '';
 
   // Pre-fill dropdown with existing facies if the range falls inside an already-logged interval
   const mid = (top + base) / 2;
   const existing = state.intervals.find(iv => mid >= iv.top && mid <= iv.base);
-  $('#qlFacies').value = existing && existing.code !== 'UNLOGGED' ? existing.code : 'TCS';
+  const fallbackCode = state.recentFacies[0] || (state.dataset.scheme === 'syncrude' ? '11' : 'TCS');
+  $('#qlFacies').value = existing && existing.code !== 'UNLOGGED' ? existing.code : fallbackCode;
   if (existing && existing.qual) $('#qlQual').value = existing.qual;
 
+  // Smart placement: dock near top when dragging Tube 3 (bottom row) so the selected core stays visible!
+  const pop = $('#quickLogPop');
+  const slotIdx = coreScene ? coreScene.getSlotIndexForDepth(mid) : -1;
+  pop.classList.toggle('dock-top', slotIdx === 2);
+
+  renderQuickLogChips();
   if (coreScene) coreScene.showRangeBracket(top, base);
-  $('#quickLogPop').style.display = 'block';
+  pop.style.display = 'block';
 }
 
 function closeQuickLog() {
@@ -252,6 +373,10 @@ function initScene() {
       const iv = state.intervals[contactIndex];
       const nextIv = state.intervals[contactIndex + 1];
       if (!iv || !nextIv) return;
+      if (!state._contactDragSaved) {
+        pushUndoSnapshot();
+        state._contactDragSaved = true;
+      }
       iv.base = newDepth;
       nextIv.top = newDepth;
       const mA = getFaciesMeta(iv.code, state.dataset.scheme);
@@ -270,6 +395,7 @@ function initScene() {
       redrawGeophysics();
     },
     onContactDragEnd: (contactIndex, newDepth) => {
+      state._contactDragSaved = false;
       hideRangeFloatTag();
       const iv = state.intervals[contactIndex];
       const nextIv = state.intervals[contactIndex + 1];
@@ -277,6 +403,7 @@ function initScene() {
         iv.base = newDepth;
         nextIv.top = newDepth;
       }
+      saveIntervalsToStorage();
       renderIntervalList();
       renderEditor();
       coreScene.renderContacts(state.intervals, state.selectedInterval);
@@ -356,7 +483,12 @@ function loadSession(holeId) {
   state.dataset = loadHoleDataset(info, customStore);
   closeQuickLog();
 
+  state.undoStack = [];
+  state.redoStack = [];
+  updateUndoButtons();
+
   // For the Mock All-Facies Atlas, pre-populate labeled intervals so every facies badge shows on the bench!
+  let restoredCount = 0;
   if (state.dataset.isMockAll) {
     state.intervals = state.dataset.truth.map(t => ({
       top: t.top,
@@ -367,14 +499,20 @@ function loadSession(holeId) {
       desc: t.desc || ''
     }));
   } else {
-    state.intervals = [{
-      top: state.dataset.zStart,
-      base: state.dataset.zEnd,
-      code: 'UNLOGGED',
-      qual: '',
-      bitumen: '',
-      desc: ''
-    }];
+    const saved = loadIntervalsFromStorage(info.id);
+    if (saved) {
+      state.intervals = saved;
+      restoredCount = saved.filter(iv => iv.code && iv.code !== 'UNLOGGED').length;
+    } else {
+      state.intervals = [{
+        top: state.dataset.zStart,
+        base: state.dataset.zEnd,
+        code: 'UNLOGGED',
+        qual: '',
+        bitumen: '',
+        desc: ''
+      }];
+    }
   }
   state.selectedInterval = 0;
 
@@ -383,7 +521,9 @@ function loadSession(holeId) {
   rebuildSetJumpDropdown();
   switchSet(state.dataset.initialSetIndex || 0);
   setTool(state.dataset.isMockAll ? 'pan' : 'cut');
-  toast(`${info.id}: ${state.dataset.tubes.length} tubes (${state.dataset.zStart.toFixed(1)} - ${state.dataset.zEnd.toFixed(1)} m)`);
+  toast(restoredCount
+    ? `${info.id}: Restored ${restoredCount} saved interval${restoredCount === 1 ? '' : 's'}`
+    : `${info.id}: ${state.dataset.tubes.length} tubes (${state.dataset.zStart.toFixed(1)} - ${state.dataset.zEnd.toFixed(1)} m)`);
 }
 
 function switchSet(setIdx, forceActiveTube = null) {
@@ -483,6 +623,7 @@ function updateHudReadout() {
 
 function mergeSelectedInterval() {
   if (state.intervals.length <= 1) return;
+  pushUndoSnapshot();
   const i = state.selectedInterval;
   if (i > 0) {
     state.intervals[i - 1].base = state.intervals[i].base;
@@ -493,11 +634,76 @@ function mergeSelectedInterval() {
     state.intervals.splice(0, 1);
     state.selectedInterval = 0;
   }
+  saveIntervalsToStorage();
   renderIntervalList();
   renderEditor();
   updateTubeBar();
   coreScene.renderContacts(state.intervals, state.selectedInterval);
   redrawGeophysics();
+}
+
+function getSmartChipCodes() {
+  if (!state.dataset) return QUICK_CHIPS_SUNCOR;
+  if (state.dataset.scheme === 'syncrude') return QUICK_CHIPS_SYNCRUDE;
+
+  const q = ($('#qlSearch')?.value || '').trim().toLowerCase();
+  if (q) {
+    const all = getFaciesList('suncor');
+    const hits = all
+      .filter(f => f.c.toLowerCase().includes(q) || f.s.toLowerCase().includes(q) || f.n.toLowerCase().includes(q))
+      .slice(0, 16)
+      .map(f => f.c);
+    if ('nr'.includes(q) || 'no recovery'.includes(q)) hits.push('NR');
+    return hits;
+  }
+
+  if (state.qlZone === 'Q') return QUICK_CHIPS_QUAT;
+  if (state.qlZone === 'KC') return QUICK_CHIPS_KC;
+  if (state.qlZone === 'KM') return QUICK_CHIPS_SUNCOR;
+  if (state.qlZone === 'DW') return QUICK_CHIPS_DW;
+
+  // AUTO / Smart: combine recently used facies + formation-matched chips based on current depth
+  let baseList = QUICK_CHIPS_SUNCOR;
+  if (state.pendingRange && state.dataset.truth) {
+    const mid = (state.pendingRange.top + state.pendingRange.base) / 2;
+    const tr = state.dataset.truth.find(t => mid >= t.top - 0.01 && mid <= t.base + 0.01);
+    const z = tr ? getFaciesMeta(tr.code, 'suncor').z : '';
+    if (z === 'Q' || z === 'KGR') baseList = QUICK_CHIPS_QUAT;
+    else if (z === 'KC') baseList = QUICK_CHIPS_KC;
+    else if (z === 'DW') baseList = QUICK_CHIPS_DW;
+  }
+  const merged = [];
+  for (const c of [...state.recentFacies, ...baseList]) {
+    if (!merged.includes(c)) merged.push(c);
+    if (merged.length >= 16) break;
+  }
+  return merged;
+}
+
+function renderQuickLogChips() {
+  const chipsBox = $('#qlChips');
+  if (!chipsBox || !state.dataset) return;
+  chipsBox.innerHTML = '';
+  const codes = getSmartChipCodes();
+  if (!codes.length) {
+    chipsBox.innerHTML = '<span class="muted small">No matching facies</span>';
+    return;
+  }
+  codes.forEach(c => {
+    const meta = getFaciesMeta(c, state.dataset.scheme);
+    const btn = document.createElement('button');
+    btn.className = 'fchip';
+    btn.title = meta.n;
+    btn.innerHTML = `<span class="sw" style="background:${meta.col}"></span><span>${meta.s}</span>`;
+    btn.addEventListener('click', () => {
+      const t = parseFloat($('#qlTop').value);
+      const b = parseFloat($('#qlBase').value);
+      if (isFinite(t) && isFinite(b) && b > t + 0.03) {
+        applyRangeInterval(t, b, c, $('#qlQual').value);
+      }
+    });
+    chipsBox.appendChild(btn);
+  });
 }
 
 function populateFaciesControls() {
@@ -531,26 +737,9 @@ function populateFaciesControls() {
 
   fillSelect($('#edFacies'), true);
   fillSelect($('#qlFacies'), false);
-
-  // Build 1-click quick-pick chips for the Here-to-Here popover
-  const chipsBox = $('#qlChips');
-  chipsBox.innerHTML = '';
-  const codes = state.dataset.scheme === 'syncrude' ? QUICK_CHIPS_SYNCRUDE : QUICK_CHIPS_SUNCOR;
-  codes.forEach(c => {
-    const meta = getFaciesMeta(c, state.dataset.scheme);
-    const btn = document.createElement('button');
-    btn.className = 'fchip';
-    btn.title = meta.n;
-    btn.innerHTML = `<span class="sw" style="background:${meta.col}"></span><span>${meta.s}</span>`;
-    btn.addEventListener('click', () => {
-      const t = parseFloat($('#qlTop').value);
-      const b = parseFloat($('#qlBase').value);
-      if (isFinite(t) && isFinite(b) && b > t + 0.03) {
-        applyRangeInterval(t, b, c, $('#qlQual').value);
-      }
-    });
-    chipsBox.appendChild(btn);
-  });
+  const zoneBar = $('#qlZoneTabs');
+  if (zoneBar) zoneBar.style.display = state.dataset.scheme === 'syncrude' ? 'none' : 'flex';
+  renderQuickLogChips();
 }
 
 function renderIntervalList() {
@@ -604,6 +793,10 @@ function renderEditor() {
   $('#edFacies').value = iv.code || 'UNLOGGED';
   $('#edQual').value = iv.qual || '';
   $('#edBitumen').value = iv.bitumen || '';
+  const showBitumen = iv.code === 'UNLOGGED'
+    || ((meta.z === 'UKM' || meta.z === 'MKM' || meta.z === 'LKM') && (meta.g === 'S' || meta.g === 'SH' || meta.g === 'MH'));
+  const bitWrap = $('#edBitumenWrap');
+  if (bitWrap) bitWrap.style.display = showBitumen ? '' : 'none';
   $('#edDesc').value = iv.desc || '';
   $('#edDelete').disabled = state.intervals.length <= 1;
 }
@@ -646,8 +839,11 @@ function renderFaciesChart(filter = '') {
       r.addEventListener('click', () => {
         const iv = state.intervals[state.selectedInterval];
         if (!iv) return;
+        pushUndoSnapshot();
+        recordRecentFacies(f.c);
         iv.code = f.c;
         if (!iv.desc) iv.desc = draftDescription(iv, state.dataset.scheme);
+        saveIntervalsToStorage();
         renderIntervalList();
         renderEditor();
         updateTubeBar();
@@ -853,6 +1049,55 @@ function wireUI() {
     }
   });
 
+  // Quick-Log zone tabs & search filter
+  document.querySelectorAll('#qlZoneTabs .qzt').forEach(btn => {
+    btn.addEventListener('click', () => {
+      state.qlZone = btn.dataset.z;
+      document.querySelectorAll('#qlZoneTabs .qzt').forEach(b => b.classList.toggle('on', b.dataset.z === state.qlZone));
+      renderQuickLogChips();
+    });
+  });
+  $('#qlSearch').addEventListener('input', renderQuickLogChips);
+
+  // Undo / Redo / Reset log buttons
+  $('#btnUndoLog').addEventListener('click', undoLog);
+  $('#btnRedoLog').addEventListener('click', redoLog);
+  $('#btnResetLog').addEventListener('click', resetHoleLog);
+
+  // Bidirectional Geophysics Hover & Click (syncs crosshair + highlights depth directly on 3D core!)
+  const bindGeophysCanvas = (canvas) => {
+    if (!canvas) return;
+    canvas.addEventListener('pointermove', (e) => {
+      const vis = visibleTubes();
+      const z = depthFromGeophysicsEvent(canvas, vis, e.clientY);
+      state.hoverDepth = z;
+      updateHudReadout();
+      redrawGeophysics();
+      if (coreScene) coreScene.setExternalHoverDepth(z);
+    });
+    canvas.addEventListener('pointerleave', () => {
+      state.hoverDepth = null;
+      updateHudReadout();
+      redrawGeophysics();
+      if (coreScene) coreScene.setExternalHoverDepth(null);
+    });
+    canvas.addEventListener('click', (e) => {
+      const vis = visibleTubes();
+      const z = depthFromGeophysicsEvent(canvas, vis, e.clientY);
+      if (z === null) return;
+      const tb = vis.find(t => z >= t.top - 0.01 && z <= t.base + 0.01);
+      if (tb) {
+        state.activeTubeIndex = tb.index;
+        coreScene.setActiveTube(tb.index);
+        updateTubeBar();
+      }
+      const idx = state.intervals.findIndex(iv => z >= iv.top - 0.01 && z <= iv.base + 0.01);
+      if (idx >= 0) selectIntervalByIndex(idx, false);
+    });
+  };
+  bindGeophysCanvas($('#geophysCanvas'));
+  bindGeophysCanvas($('#clipGeophysCanvas'));
+
   // 3-tube pagination & Prep All 3
   $('#prevSet').addEventListener('click', () => switchSet(state.setIndex - 1));
   $('#nextSet').addEventListener('click', () => switchSet(state.setIndex + 1));
@@ -895,13 +1140,16 @@ function wireUI() {
   });
 
   // Sidebar Editor
-  const applyEdit = () => {
+  const applyEdit = (recordUndo = true) => {
     const iv = state.intervals[state.selectedInterval];
     if (!iv) return;
+    if (recordUndo) pushUndoSnapshot();
     iv.code = $('#edFacies').value;
     iv.qual = $('#edQual').value;
     iv.bitumen = $('#edBitumen').value;
     iv.desc = $('#edDesc').value;
+    recordRecentFacies(iv.code);
+    saveIntervalsToStorage();
     renderIntervalList();
     renderEditor();
     updateTubeBar();
@@ -911,16 +1159,18 @@ function wireUI() {
   $('#edFacies').addEventListener('change', () => {
     const iv = state.intervals[state.selectedInterval];
     if (iv) {
+      pushUndoSnapshot();
       iv.code = $('#edFacies').value;
       if (iv.code !== 'UNLOGGED') iv.desc = draftDescription(iv, state.dataset.scheme);
     }
-    applyEdit();
+    applyEdit(false);
   });
-  $('#edQual').addEventListener('change', applyEdit);
-  $('#edBitumen').addEventListener('change', applyEdit);
+  $('#edQual').addEventListener('change', () => applyEdit(true));
+  $('#edBitumen').addEventListener('change', () => applyEdit(true));
   $('#edDesc').addEventListener('input', () => {
     const iv = state.intervals[state.selectedInterval];
     if (iv) iv.desc = $('#edDesc').value;
+    saveIntervalsToStorage();
     renderIntervalList();
   });
 
@@ -931,10 +1181,12 @@ function wireUI() {
     const nt = parseFloat($('#edTop').value);
     const nb = parseFloat($('#edBase').value);
     if (isFinite(nt) && isFinite(nb) && nb > nt + 0.04) {
+      pushUndoSnapshot();
       iv.top = +nt.toFixed(2);
       iv.base = +nb.toFixed(2);
       if (i > 0) state.intervals[i - 1].base = iv.top;
       if (i < state.intervals.length - 1) state.intervals[i + 1].top = iv.base;
+      saveIntervalsToStorage();
       renderIntervalList();
       renderEditor();
       coreScene.renderContacts(state.intervals, state.selectedInterval);
@@ -949,7 +1201,9 @@ function wireUI() {
   $('#edDraft').addEventListener('click', () => {
     const iv = state.intervals[state.selectedInterval];
     if (!iv || iv.code === 'UNLOGGED') { toast('Pick a facies code first.', true); return; }
+    pushUndoSnapshot();
     iv.desc = draftDescription(iv, state.dataset.scheme);
+    saveIntervalsToStorage();
     renderEditor();
     renderIntervalList();
   });
@@ -958,10 +1212,12 @@ function wireUI() {
     if (!iv) return;
     const mid = +((iv.top + iv.base) / 2).toFixed(2);
     if (mid - iv.top < 0.04) return;
+    pushUndoSnapshot();
     const lower = { top: mid, base: iv.base, code: 'UNLOGGED', qual: '', bitumen: '', desc: '' };
     iv.base = mid;
     state.intervals.splice(state.selectedInterval + 1, 0, lower);
     state.selectedInterval++;
+    saveIntervalsToStorage();
     renderIntervalList();
     renderEditor();
     coreScene.renderContacts(state.intervals, state.selectedInterval);
@@ -991,6 +1247,17 @@ function wireUI() {
     const tag = (e.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
     const k = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && k === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) redoLog();
+      else undoLog();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && k === 'y') {
+      e.preventDefault();
+      redoLog();
+      return;
+    }
     if (k === 'g') toggleClip();
     else if (k === 'r') coreScene.rollCore(Math.PI / 2);
     else if (e.key === '[') switchSet(state.setIndex - 1);

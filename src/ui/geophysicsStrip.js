@@ -1,8 +1,27 @@
 import { sampleCurveAt, getFaciesMeta } from '../sim/coreRuns.js';
 
 /**
+ * Maps a pointer clientY on a rendered Geophysics canvas back to depth (m).
+ */
+export function depthFromGeophysicsEvent(canvas, visibleTubes, clientY) {
+  if (!canvas || !visibleTubes || !visibleTubes.length) return null;
+  const rect = canvas.getBoundingClientRect();
+  const y = clientY - rect.top;
+  const headH = 42;
+  const bodyH = Math.max(1, rect.height - headH - 10);
+  if (y < headH || y > rect.height - 6) return null;
+  const rackTop = visibleTubes[0].top;
+  const rackBase = visibleTubes[visibleTubes.length - 1].base;
+  const padZ = 0.8;
+  const zMin = Math.max(0, rackTop - padZ);
+  const zMax = rackBase + padZ;
+  const frac = Math.max(0, Math.min(1, (y - headH) / bodyH));
+  return +(zMin + frac * (zMax - zMin)).toFixed(2);
+}
+
+/**
  * Renders the Weatherford-style wireline geophysics strip (GR, DEN+NPHI, Resistivity)
- * synced to the current 3-tube rack window on the core bench, WITH live Core-to-Log Depth Shift simulation!
+ * synced to the current 3-tube rack window on the core bench.
  */
 export function renderGeophysicsStrip(canvas, dataset, visibleTubes, activeTube, hoverDepth, userIntervals) {
   if (!canvas || !dataset || !visibleTubes || !visibleTubes.length) return;
@@ -85,7 +104,7 @@ export function renderGeophysicsStrip(canvas, dataset, visibleTubes, activeTube,
     g.fillRect(xStart, y0, W - xStart - 4, y1 - y0);
   });
 
-  // Draw user's logged core intervals in the slim CORE strip (helps visually align shifts!)
+  // Draw user's logged core intervals in the slim LOG strip
   if (userIntervals) {
     userIntervals.forEach(iv => {
       const a = Math.max(zMin, iv.top), b = Math.min(zMax, iv.base);
