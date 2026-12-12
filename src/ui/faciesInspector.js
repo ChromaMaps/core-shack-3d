@@ -38,8 +38,8 @@ export class FaciesInspector {
     const w = this.stageEl.clientWidth || 800;
     const h = this.stageEl.clientHeight || 600;
     this.camera = new THREE.PerspectiveCamera(34, w / h, 0.02, 12);
-    // Natural overhead-angled core-shack inspection angle looking straight at the flat 2/3 slab cut!
-    this.camera.position.set(0, 0.44, 0.34);
+    // Framed full-specimen view showing the entire 0.00-0.80m slabbed core & tape measure with clean side margins!
+    this.camera.position.set(0, 0.88, 0.88);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setSize(w, h);
@@ -54,9 +54,9 @@ export class FaciesInspector {
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.screenSpacePanning = false;
-    this.controls.target.set(0, 0.0, 0.01);
+    this.controls.target.set(0, -0.01, 0.03);
     this.controls.minDistance = 0.14;
-    this.controls.maxDistance = 1.6;
+    this.controls.maxDistance = 1.8;
     this.controls.maxPolarAngle = Math.PI * 0.48;
     this.controls.update();
 
@@ -140,8 +140,8 @@ export class FaciesInspector {
     });
     this.root.querySelector('#fiBtnResetCam').addEventListener('click', () => {
       this.rollTarget = 0;
-      this.camera.position.set(0, 0.44, 0.34);
-      this.controls.target.set(0, 0.0, 0.01);
+      this.camera.position.set(0, 0.88, 0.88);
+      this.controls.target.set(0, -0.01, 0.03);
       this.controls.update();
     });
     this.root.querySelector('#fiBtnKnife').addEventListener('click', () => {
@@ -198,11 +198,40 @@ export class FaciesInspector {
     this.selectFacies(this.filteredList[next], true);
   }
 
+  getApplicableMods(facies) {
+    if (!facies || facies.c === 'NR') return { bitumen: false, water: false, ind: false };
+    const isKm = facies.z === 'UKM' || facies.z === 'MKM' || facies.z === 'LKM';
+    const isSandOrHet = facies.g === 'S' || facies.g === 'SH' || facies.g === 'MH';
+    const isKc = facies.z === 'KC';
+    return {
+      bitumen: isKm && isSandOrHet,
+      water: isKm && isSandOrHet,
+      ind: (isKm && isSandOrHet) || isKc || facies.z === 'KGR'
+    };
+  }
+
   syncModButtons() {
-    this.root.querySelector('#fiModRich').classList.toggle('on', this.mods.rich && !this.mods.isWater && !this.mods.isInd);
-    this.root.querySelector('#fiModLean').classList.toggle('on', !this.mods.rich && !this.mods.isWater && !this.mods.isInd);
-    this.root.querySelector('#fiModWater').classList.toggle('on', this.mods.isWater);
-    this.root.querySelector('#fiModInd').classList.toggle('on', this.mods.isInd);
+    const app = this.getApplicableMods(this.selectedFacies);
+    if (!app.bitumen) this.mods.rich = true;
+    if (!app.water) this.mods.isWater = false;
+    if (!app.ind) this.mods.isInd = false;
+
+    const btnRich = this.root.querySelector('#fiModRich');
+    const btnLean = this.root.querySelector('#fiModLean');
+    const btnWater = this.root.querySelector('#fiModWater');
+    const btnInd = this.root.querySelector('#fiModInd');
+    const sep = this.root.querySelector('#fiModSep');
+
+    btnRich.style.display = app.bitumen ? '' : 'none';
+    btnLean.style.display = app.bitumen ? '' : 'none';
+    btnWater.style.display = app.water ? '' : 'none';
+    btnInd.style.display = app.ind ? '' : 'none';
+    if (sep) sep.style.display = (app.bitumen || app.water || app.ind) ? '' : 'none';
+
+    btnRich.classList.toggle('on', this.mods.rich && !this.mods.isWater && !this.mods.isInd);
+    btnLean.classList.toggle('on', !this.mods.rich && !this.mods.isWater && !this.mods.isInd);
+    btnWater.classList.toggle('on', this.mods.isWater);
+    btnInd.classList.toggle('on', this.mods.isInd);
   }
 
   makeMockDataset(facies) {
@@ -236,6 +265,7 @@ export class FaciesInspector {
       r.classList.toggle('on', on);
       if (on && scrollIntoView) r.scrollIntoView({ block: 'nearest' });
     });
+    this.syncModButtons();
     this.rebuildSpecimen();
   }
 

@@ -11,8 +11,6 @@ export const ZONES = [
 ];
 
 export const SUNCOR_FACIES = [
- {c:'FILL',s:'FILL',z:'Q',g:'X',n:'Fill Material',col:'#c9a27e',l:'Fill: B spec (top of ore to KCW sandy matrix), G spec (Quaternary overburden/gravel/till), K spec (Clearwater matrix), L spec (lean oil sand fill or MFT).'},
- {c:'Q',s:'Q',z:'Q',g:'X',num:'1320',n:'Undifferentiated Quaternary sediments',col:'#e6dca8',l:'Undifferentiated Quaternary sediments.'},
  {c:'HO',s:'HO',z:'Q',g:'X',num:'1410',n:'Muskeg/Soil',col:'#5e4426',l:'Mixture of peat, moss, organics, mineral soil. Typically found at surface, can contain whole organic debris.'},
  {c:'HC',s:'HC',z:'Q',g:'X',n:'Colluvium',col:'#a08a6a',l:'Slumped material or slope talus with various origin.'},
  {c:'HL',s:'HL',z:'Q',g:'M',n:'Lake Shore/Lake Bottom',col:'#5a5a5a',l:'Very soft ooze, black clay and silt, sometimes whiteish/marly with shells.'},
@@ -32,7 +30,6 @@ export const SUNCOR_FACIES = [
  {c:'PGKM',s:'PGKM',z:'Q',g:'T',num:'1310/RD',n:'Rafted McMurray material',col:'#6c5a40',l:'Block of bituminous sand and mud of McMurray Formation origin, out of place within the Quaternary deposit.'},
  {c:'PGM',s:'PGM',z:'Q',g:'T',num:'1240/LT',n:'McMurray Till (Lodgement)',col:'#584834',l:'Bituminous sand and mud of McMurray origin, out of place and/or with occasional pebbles, directly overlying undisturbed McMurray.'},
  {c:'KGR',s:'KGR',z:'KGR',g:'S',n:'Shoreface Sand (Lower KGR)',col:'#b6d39e',l:'Light grey to green, salt and pepper sand with carbonaceous debris and traces of dark grey clay beds; may be clay rich with sand stringers at the base.'},
- {c:'KC',s:'KC',z:'KC',g:'M',n:'Undifferentiated Clearwater Fm',col:'#7d8b82',l:'Undifferentiated Clearwater Formation.'},
  {c:'KCG',s:'KCG',z:'KC',g:'M',n:'Kcg unit',col:'#a3b1a3',l:'Light brown or light grey, high plastic clay with layers of glauconitic sand/silt strata or lenses throughout.'},
  {c:'KCF',s:'KCF',z:'KC',g:'MH',n:'Kcf unit',col:'#8ebd8b',l:'Light brown or greenish glauconitic sand/silt with minor clay pockets throughout.'},
  {c:'KCE',s:'KCE',z:'KC',g:'M',n:'Kce unit',col:'#6c7a79',l:'Medium to dark grey low density clay with occasional silt lenses throughout lower part of unit.'},
