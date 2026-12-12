@@ -59,6 +59,7 @@ export class CoreScene {
     this.keysDown = new Set();
     this.wetCore = false;
     this.lampBoost = false;
+    this.preppedView = false;
     this.dataset = null;
     this.slots = [];
     this.activeTubeIndex = 0;
@@ -138,10 +139,10 @@ export class CoreScene {
     key.position.set(0.35, 2.2, 0.75);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
-    key.shadow.camera.left = -1.4;
-    key.shadow.camera.right = 1.4;
-    key.shadow.camera.top = 1.0;
-    key.shadow.camera.bottom = -1.0;
+    key.shadow.camera.left = -1.5;
+    key.shadow.camera.right = 1.5;
+    key.shadow.camera.top = 1.35;
+    key.shadow.camera.bottom = -1.35;
     key.shadow.camera.near = 0.2;
     key.shadow.camera.far = 5.0;
     key.shadow.bias = -0.0005;
@@ -157,39 +158,87 @@ export class CoreScene {
   }
 
   setupBench() {
+    // Realistic heavy-duty brushed stainless/galvanized core-shack inspection table
     const benchCanvas = document.createElement('canvas');
-    benchCanvas.width = 512; benchCanvas.height = 512;
+    benchCanvas.width = 1024; benchCanvas.height = 1024;
     const g = benchCanvas.getContext('2d');
-    g.fillStyle = '#3b352f';
-    g.fillRect(0, 0, 512, 512);
-    for (let y = 0; y < 512; y += 64) {
-      g.fillStyle = y % 128 === 0 ? 'rgba(255,255,255,0.032)' : 'rgba(0,0,0,0.05)';
-      g.fillRect(0, y, 512, 62);
-      g.fillStyle = 'rgba(0,0,0,0.22)';
-      g.fillRect(0, y + 62, 512, 2);
+
+    // Satin brushed steel base gradient
+    const bg = g.createLinearGradient(0, 0, 0, 1024);
+    bg.addColorStop(0.0, '#2a2d33');
+    bg.addColorStop(0.25, '#343840');
+    bg.addColorStop(0.5, '#3a3f48');
+    bg.addColorStop(0.75, '#33373f');
+    bg.addColorStop(1.0, '#272a30');
+    g.fillStyle = bg;
+    g.fillRect(0, 0, 1024, 1024);
+
+    // Fine directional brushed-metal streaks
+    for (let i = 0; i < 1800; i++) {
+      g.fillStyle = i % 2 ? 'rgba(255,255,255,0.022)' : 'rgba(0,0,0,0.038)';
+      g.fillRect(Math.random() * 1024, Math.random() * 1024, 60 + Math.random() * 240, 1.5);
     }
-    for (let i = 0; i < 650; i++) {
-      g.fillStyle = i % 2 ? 'rgba(20,16,12,0.08)' : 'rgba(210,190,165,0.04)';
-      g.fillRect(Math.random() * 512, Math.random() * 512, 30 + Math.random() * 120, 2);
+
+    // Subtle steel table panel seams & drainage grooves
+    g.fillStyle = 'rgba(0,0,0,0.24)';
+    for (let y = 128; y < 1024; y += 128) {
+      g.fillRect(0, y, 1024, 2);
+      g.fillStyle = 'rgba(255,255,255,0.04)';
+      g.fillRect(0, y + 2, 1024, 1);
+      g.fillStyle = 'rgba(0,0,0,0.24)';
     }
+    // Subtle dark rubberized mat border inset
+    g.strokeStyle = 'rgba(255,255,255,0.06)';
+    g.lineWidth = 4;
+    g.strokeRect(20, 20, 984, 984);
+
     const benchTex = new THREE.CanvasTexture(benchCanvas);
-    benchTex.wrapS = benchTex.wrapT = THREE.RepeatWrapping;
-    benchTex.repeat.set(3, 2);
+    benchTex.colorSpace = THREE.SRGBColorSpace;
+    benchTex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4);
 
+    // Main steel table deck (wide & deep enough for up to 6 parallel core tubes!)
+    const deckW = 2.15;
+    const deckD = 1.78;
+    this.benchGroup = new THREE.Group();
     const bench = new THREE.Mesh(
-      new THREE.BoxGeometry(3.4, 0.08, 1.85),
-      new THREE.MeshStandardMaterial({ map: benchTex, roughness: 0.88, metalness: 0.05 })
+      new THREE.BoxGeometry(deckW, 0.065, deckD),
+      new THREE.MeshStandardMaterial({ map: benchTex, roughness: 0.56, metalness: 0.36 })
     );
-    bench.position.set(0, -0.095, 0);
+    bench.position.set(0, -0.090, 0);
     bench.receiveShadow = true;
-    this.scene.add(bench);
+    this.benchGroup.add(bench);
 
-    const wall = new THREE.Mesh(
-      new THREE.PlaneGeometry(5.2, 2.6),
-      new THREE.MeshStandardMaterial({ color: 0x25272b, roughness: 0.95 })
+    // Powder-coated dark steel perimeter frame & lip rails
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x1d2026, roughness: 0.48, metalness: 0.62 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x5c6370, roughness: 0.38, metalness: 0.72 });
+    const fbGeo = new THREE.BoxGeometry(deckW + 0.05, 0.082, 0.032);
+    const lrGeo = new THREE.BoxGeometry(0.032, 0.082, deckD + 0.05);
+    const frontRim = new THREE.Mesh(fbGeo, frameMat);
+    frontRim.position.set(0, -0.088, deckD / 2 + 0.012);
+    const backRim = new THREE.Mesh(fbGeo, frameMat);
+    backRim.position.set(0, -0.088, -deckD / 2 - 0.012);
+    const leftRim = new THREE.Mesh(lrGeo, frameMat);
+    leftRim.position.set(-deckW / 2 - 0.012, -0.088, 0);
+    const rightRim = new THREE.Mesh(lrGeo, frameMat);
+    rightRim.position.set(deckW / 2 + 0.012, -0.088, 0);
+
+    // Brushed aluminum top edge accent strips
+    const accentFB = new THREE.BoxGeometry(deckW + 0.052, 0.008, 0.034);
+    const frontTrim = new THREE.Mesh(accentFB, trimMat);
+    frontTrim.position.set(0, -0.046, deckD / 2 + 0.012);
+    const backTrim = new THREE.Mesh(accentFB, trimMat);
+    backTrim.position.set(0, -0.046, -deckD / 2 - 0.012);
+
+    // Recessed concrete core-shack floor below the table
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(8, 8),
+      new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.96, metalness: 0.02 })
     );
-    wall.position.set(0, 0.95, -0.94);
-    this.scene.add(wall);
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.set(0, -0.22, 0);
+
+    this.benchGroup.add(frontRim, backRim, leftRim, rightRim, frontTrim, backTrim, floor);
+    this.scene.add(this.benchGroup);
 
     const cursorGeo = new THREE.RingGeometry(CORE_RADIUS + 0.005, CORE_RADIUS + 0.0085, 40);
     const cursorMat = new THREE.MeshBasicMaterial({ color: 0xffd479, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
@@ -276,8 +325,8 @@ export class CoreScene {
     const gateMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
     const rulerTickMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
 
-    // Pre-allocate 3 reusable slot brackets (zero GPU allocation during drag!)
-    for (let i = 0; i < 3; i++) {
+    // Pre-allocate 6 reusable slot brackets (supports 1-6 tubes with zero GPU allocation during drag!)
+    for (let i = 0; i < 6; i++) {
       const grp = new THREE.Group();
       grp.visible = false;
       const sleeve = new THREE.Mesh(
@@ -403,7 +452,7 @@ export class CoreScene {
     const cursorMap = {
       orbit: 'grab',
       cut: 'crosshair',
-      scrape: 'none',
+      scrape: 'crosshair',
       poke: 'crosshair',
       range: (this.contactDrag || this.hoveredContact) ? 'ew-resize' : 'crosshair'
     };
@@ -447,11 +496,20 @@ export class CoreScene {
   fitTable() {
     const aspect = Math.max(0.75, this.camera.aspect || 1.33);
     const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
-    const hHalfTan = Math.tan(vFovRad / 2) * aspect;
-    // Frame all 3 full 1.50m tubes + end caps + both tape-measure end badges cleanly (including frontmost row!)
-    const dist = Math.max(1.26, (0.83 / hHalfTan) + 0.24);
-    this.camera.position.set(0, dist * 0.70, dist * 0.71);
-    this.controls.target.set(0, -0.01, 0.03);
+    const vHalfTan = Math.tan(vFovRad / 2);
+    const hHalfTan = vHalfTan * aspect;
+    const count = Math.max(1, this.slots.length || 3);
+    // Horizontal fit: full 1.50m tube + end caps + frontmost row perspective offset
+    const frontOffset = ((count - 1) / 2) * ROW_SPACING;
+    const distH = (0.83 / hHalfTan) + Math.max(0.18, frontOffset * 0.92);
+    // Vertical fit: all rows from 1 to 6 tubes cleanly visible with HUD clearance
+    const depthSpanHalf = Math.max(0.16, ((count - 1) * ROW_SPACING + 0.24) * 0.56);
+    const distV = (depthSpanHalf / vHalfTan) * 1.18;
+    const dist = Math.max(count === 1 ? 0.96 : 1.24, distH, distV);
+    const yRatio = count >= 5 ? 0.78 : 0.70;
+    const zRatio = Math.sqrt(Math.max(0.15, 1 - yRatio * yRatio));
+    this.camera.position.set(0, dist * yRatio, dist * zRatio);
+    this.controls.target.set(0, -0.01, 0.02);
     this.controls.update();
   }
 
@@ -545,7 +603,10 @@ export class CoreScene {
     this.slots = [];
 
     const count = tubesSubset.length;
-    const zOffsets = count === 1 ? [0] : count === 2 ? [-ROW_SPACING * 0.55, ROW_SPACING * 0.55] : [-ROW_SPACING, 0, ROW_SPACING];
+    const zOffsets = [];
+    for (let i = 0; i < count; i++) {
+      zOffsets.push((i - (count - 1) / 2) * ROW_SPACING);
+    }
 
     tubesSubset.forEach((tube, slotIdx) => {
       const zRow = zOffsets[slotIdx];
@@ -555,6 +616,7 @@ export class CoreScene {
     });
 
     this.setActiveTube(activeTubeIndex);
+    this.fitTable();
   }
 
   buildTubeSlot(dataset, tube, slotIdx, zRow) {
@@ -669,6 +731,7 @@ export class CoreScene {
     });
 
     const coreHitMeshes = [];
+    const mudMeshes = [];
     const carvableMeshes = [];
 
     const spans = this.computeSolidSpans(dataset, tube);
@@ -710,8 +773,10 @@ export class CoreScene {
       mudMesh.position.x = midX;
       mudMesh.userData.isCore = true;
       mudMesh.userData.slotIdx = slotIdx;
+      mudMesh.visible = !this.preppedView;
       coreRollGroup.add(mudMesh);
       coreHitMeshes.push(mudMesh);
+      mudMeshes.push(mudMesh);
       carvableMeshes.push(mudMesh);
     }
 
@@ -790,6 +855,7 @@ export class CoreScene {
 
       buildSeam('left', PVC_RADIUS + 0.0015);
       buildSeam('right', -(PVC_RADIUS + 0.0015));
+      if (this.preppedView) topLidGroup.visible = false;
     } else {
       topLidGroup.visible = false;
     }
@@ -806,6 +872,7 @@ export class CoreScene {
       seamMeshes,
       seamHitMeshes,
       coreHitMeshes,
+      mudMeshes,
       carvableMeshes,
       geoMat,
       nrHitMesh,
@@ -820,12 +887,15 @@ export class CoreScene {
     return slot;
   }
 
-  updateSlabGeometry(slot) {
+  updateSlabGeometry(slot, forceUpdate = false) {
     const prof = slot.tube.slabProfile;
     if (!prof) return;
-    let hasAny = false;
-    for (let i = 0; i < prof.length; i++) { if (prof[i] > 0.001) { hasAny = true; break; } }
-    if (!hasAny) return;
+    const isPrepped = this.preppedView;
+    if (!isPrepped && !forceUpdate) {
+      let hasAny = false;
+      for (let i = 0; i < prof.length; i++) { if (prof[i] > 0.001) { hasAny = true; break; } }
+      if (!hasAny) return;
+    }
 
     for (const mesh of slot.carvableMeshes) {
       const geom = mesh.geometry;
@@ -837,14 +907,14 @@ export class CoreScene {
       const isMud = !!mesh.userData.isCore;
       const cutLimit = -(SLAB_TOP_Y + (isMud ? 0.0008 : 0));
 
-      let changed = false;
+      let changed = forceUpdate;
       for (let i = 0; i < pos.count; i++) {
         const i3 = i * 3;
         const ox = orig[i3], oy = orig[i3 + 1], oz = orig[i3 + 2];
         const localFrac = Math.max(0, Math.min(1, (oy + segLen / 2) / segLen));
         const tubeFrac = v0 + localFrac * (v1 - v0);
         const bin = Math.min(SLAB_BINS - 1, Math.max(0, Math.floor(tubeFrac * SLAB_BINS)));
-        const carve = prof[bin];
+        const carve = isPrepped ? 1 : prof[bin];
 
         if (carve > 0.001 && ox < cutLimit) {
           const newX = ox + (cutLimit - ox) * carve;
@@ -859,6 +929,15 @@ export class CoreScene {
         geom.computeVertexNormals();
       }
     }
+  }
+
+  setPreppedView(on) {
+    this.preppedView = !!on;
+    this.slots.forEach(s => {
+      if (s.topLidGroup) s.topLidGroup.visible = !this.preppedView && !s.tube.lidRemoved;
+      if (s.mudMeshes) s.mudMeshes.forEach(m => { m.visible = !this.preppedView; });
+      this.updateSlabGeometry(s, true);
+    });
   }
 
   computeSolidSpans(dataset, tube) {
@@ -1597,7 +1676,7 @@ export class CoreScene {
     if (!slot) return;
     this.selectSlot(slot);
 
-    if (!slot.tube.lidRemoved) {
+    if (!slot.tube.lidRemoved && !this.preppedView) {
       soundEngine.playPoke('hollow');
       return;
     }

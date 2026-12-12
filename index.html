@@ -50,8 +50,6 @@
         <svg id="audioIconOn" class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>
         <svg id="audioIconOff" class="ic-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="display:none"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="m22 9-6 6m0-6 6 6"/></svg>
       </button>
-
-      <button id="btnDebrief" class="hbtn primary">Finish &amp; Check</button>
     </div>
   </header>
 
@@ -63,18 +61,30 @@
       <!-- Top HUD Overlay (single compact tube navigator + minimal depth pill) -->
       <div id="stageTopOverlay">
         <div id="tubeBar">
-          <button id="prevSet" class="tbtn" title="Previous 3 tubes ([)">
+          <button id="prevSet" class="tbtn" title="Previous tubes ([)">
             <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
             <span>Prev</span>
           </button>
-          <select id="setJump" class="hud-set-select" title="Jump to any set of 3 core tubes in the hole"></select>
-          <button id="nextSet" class="tbtn" title="Next 3 tubes (])">
+          <select id="setJump" class="hud-set-select" title="Jump to any set of core tubes in the hole"></select>
+          <button id="nextSet" class="tbtn" title="Next tubes (])">
             <span>Next</span>
             <svg class="ic-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
           </button>
           <div class="tb-div"></div>
+          <label class="hud-count-wrap" title="Number of core tubes displayed on the table (1 to 6)">
+            <span class="hud-count-lbl">Tubes</span>
+            <select id="tubeCountSelect" class="hud-count-select">
+              <option value="1">1</option>
+              <option value="2">2</option>
+              <option value="3" selected>3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+              <option value="6">6</option>
+            </select>
+          </label>
+          <div class="tb-div"></div>
           <div class="tube-status" id="tubeSlots"></div>
-          <button id="btnQuickPrep" class="tbtn ghost" title="Open and scrape all 3 tubes on the bench">Prep All 3</button>
+          <button id="btnPreppedToggle" class="tbtn prepped-btn" title="Toggle Prepped view (open PVC &amp; 2/3-slabbed core vs. raw unprepped tubes)">Prepped</button>
         </div>
 
         <div id="hudReadout">
@@ -145,7 +155,7 @@
       <div id="zoomControls">
         <button id="btnZoomIn" class="zbtn" title="Zoom in (Scroll up)">+</button>
         <button id="btnZoomOut" class="zbtn" title="Zoom out (Scroll down)">-</button>
-        <button id="btnFitTable" class="zbtn wide" title="Reset camera to frame all 3 tubes">Fit 3</button>
+        <button id="btnFitTable" class="zbtn wide" title="Reset camera to frame all tubes on the table">Fit</button>
         <button id="btnWetCore" class="zbtn wide" title="Toggle Wet / Dry core surface (brings out laminations & speckles)">Dry</button>
         <button id="btnLamp" class="zbtn wide" title="Toggle overhead core-shack inspection lamp">Lamp</button>
       </div>
@@ -241,6 +251,7 @@
           <button id="btnUndoLog" class="btn-xs ghost" title="Undo (Ctrl+Z)" disabled>Undo</button>
           <button id="btnRedoLog" class="btn-xs ghost" title="Redo (Ctrl+Y)" disabled>Redo</button>
           <button id="btnResetLog" class="btn-xs ghost" title="Clear all logged intervals for this hole">Reset</button>
+          <button id="btnExportCsvQuick" class="btn-xs ghost" title="Export core log to CSV">Export</button>
           <span class="log-auto-hint">Auto-saved</span>
         </div>
         <div id="intervalList" class="ilist"></div>

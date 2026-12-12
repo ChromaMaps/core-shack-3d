@@ -22,7 +22,6 @@ import { evaluateSession, renderDebriefCanvas, exportLogCsv } from './ui/scoring
 import { FaciesInspector } from './ui/faciesInspector.js';
 
 const $ = (sel) => document.querySelector(sel);
-const TUBES_PER_SET = 3;
 
 const QUICK_CHIPS_SUNCOR = ['TCS', 'TCTF', 'TFS', 'TFM', 'TCB', 'FCF', 'FCPBS', 'FCPBM', 'FP', 'PM', 'SMS', 'COAL', 'ARG', 'MIC', 'NR'];
 const QUICK_CHIPS_QUAT = ['HO', 'HC', 'HA', 'HD', 'PLLB', 'PLLS', 'PFS', 'PFSG', 'PFG', 'PGTS', 'PGT', 'PGTC', 'PGC', 'KGR', 'NR'];
@@ -35,6 +34,8 @@ const state = {
   holes: getAvailableHoles(),
   customHoles: new Map(),
   dataset: null,
+  tubesPerSet: 3,
+  preppedView: false,
   setIndex: 0,
   activeTubeIndex: 0,
   tool: 'cut',
@@ -66,13 +67,13 @@ function toast(msg, bad = false) {
 
 function totalSets() {
   if (!state.dataset) return 1;
-  return Math.max(1, Math.ceil(state.dataset.tubes.length / TUBES_PER_SET));
+  return Math.max(1, Math.ceil(state.dataset.tubes.length / state.tubesPerSet));
 }
 
 function visibleTubes() {
   if (!state.dataset) return [];
-  const start = state.setIndex * TUBES_PER_SET;
-  return state.dataset.tubes.slice(start, start + TUBES_PER_SET);
+  const start = state.setIndex * state.tubesPerSet;
+  return state.dataset.tubes.slice(start, start + state.tubesPerSet);
 }
 
 function activeTube() {
@@ -290,10 +291,12 @@ function openQuickLog(top, base) {
   $('#qlFacies').value = existing && existing.code !== 'UNLOGGED' ? existing.code : fallbackCode;
   if (existing && existing.qual) $('#qlQual').value = existing.qual;
 
-  // Smart placement: dock near top when dragging Tube 3 (bottom row) so the selected core stays visible!
+  // Smart placement: dock near top when dragging a bottom-row tube so the selected core stays visible!
   const pop = $('#quickLogPop');
   const slotIdx = coreScene ? coreScene.getSlotIndexForDepth(mid) : -1;
-  pop.classList.toggle('dock-top', slotIdx === 2);
+  const visCount = visibleTubes().length;
+  const isBottomRow = visCount >= 3 && slotIdx >= visCount - (visCount >= 5 ? 2 : 1);
+  pop.classList.toggle('dock-top', isBottomRow);
 
   renderQuickLogChips();
   if (coreScene) coreScene.showRangeBracket(top, base);
@@ -432,7 +435,7 @@ function selectIntervalByIndex(idx, allowSetJump = true) {
     const mid = (iv.top + iv.base) / 2;
     const ti = state.dataset.tubes.findIndex(tb => mid >= tb.top - 0.01 && mid <= tb.base + 0.01);
     if (ti >= 0) {
-      const targetSet = Math.floor(ti / TUBES_PER_SET);
+      const targetSet = Math.floor(ti / state.tubesPerSet);
       if (targetSet !== state.setIndex) {
         switchSet(targetSet, ti);
         return;
@@ -465,12 +468,13 @@ function rebuildSetJumpDropdown() {
   sel.innerHTML = '';
   const nSets = totalSets();
   for (let s = 0; s < nSets; s++) {
-    const chunk = state.dataset.tubes.slice(s * TUBES_PER_SET, (s + 1) * TUBES_PER_SET);
+    const chunk = state.dataset.tubes.slice(s * state.tubesPerSet, (s + 1) * state.tubesPerSet);
     if (!chunk.length) continue;
     const first = chunk[0], last = chunk[chunk.length - 1];
     const o = document.createElement('option');
     o.value = String(s);
-    o.textContent = `Set ${s + 1}/${nSets}: ${first.top.toFixed(1)}-${last.base.toFixed(1)} m (T${first.index + 1}-T${last.index + 1})`;
+    const tSpan = first.index === last.index ? `T${first.index + 1}` : `T${first.index + 1}-T${last.index + 1}`;
+    o.textContent = `Set ${s + 1}/${nSets}: ${first.top.toFixed(1)}-${last.base.toFixed(1)} m (${tSpan})`;
     sel.appendChild(o);
   }
   sel.value = String(state.setIndex);
@@ -517,8 +521,10 @@ function loadSession(holeId) {
 
   populateFaciesControls();
   renderFaciesChart();
+  const focusTubeIdx = Math.min(state.dataset.tubes.length - 1, (state.dataset.initialSetIndex || 0) * 3);
+  state.setIndex = Math.floor(focusTubeIdx / state.tubesPerSet);
   rebuildSetJumpDropdown();
-  switchSet(state.dataset.initialSetIndex || 0);
+  switchSet(state.setIndex);
   setTool(state.dataset.isMockAll ? 'pan' : 'cut');
   toast(restoredCount
     ? `${info.id}: Restored ${restoredCount} saved interval${restoredCount === 1 ? '' : 's'}`
@@ -545,12 +551,12 @@ function switchSet(setIdx, forceActiveTube = null) {
   updateHudReadout();
   redrawGeophysics();
 
-  // Pre-warm next and previous 3-tube sets during idle time so Next 3 / Prev 3 is instant!
-  const nextStart = (state.setIndex + 1) * TUBES_PER_SET;
-  const prevStart = Math.max(0, (state.setIndex - 1) * TUBES_PER_SET);
+  // Pre-warm next and previous sets during idle time so Prev / Next is instant!
+  const nextStart = (state.setIndex + 1) * state.tubesPerSet;
+  const prevStart = Math.max(0, (state.setIndex - 1) * state.tubesPerSet);
   const preList = [
-    ...state.dataset.tubes.slice(nextStart, nextStart + TUBES_PER_SET),
-    ...(state.setIndex > 0 ? state.dataset.tubes.slice(prevStart, prevStart + TUBES_PER_SET) : [])
+    ...state.dataset.tubes.slice(nextStart, nextStart + state.tubesPerSet),
+    ...(state.setIndex > 0 ? state.dataset.tubes.slice(prevStart, prevStart + state.tubesPerSet) : [])
   ];
   coreScene.prewarmTubes(state.dataset, preList);
 }
@@ -576,12 +582,13 @@ function updateTubeBar() {
   slotsBox.innerHTML = '';
   vis.forEach(t => {
     const isAct = t.index === state.activeTubeIndex;
-    const cutPct = t.lidRemoved ? 100 : Math.round(((t.cutLeft + t.cutRight) / 2) * 100);
-    const scrPct = Math.round(t.scrapeProgress * 100);
-    const donePrep = t.lidRemoved && scrPct >= 75;
+    const isPrep = state.preppedView || t.lidRemoved;
+    const cutPct = isPrep ? 100 : Math.round(((t.cutLeft + t.cutRight) / 2) * 100);
+    const scrPct = state.preppedView ? 100 : Math.round(t.scrapeProgress * 100);
+    const donePrep = isPrep && scrPct >= 75;
     const pill = document.createElement('span');
     pill.className = 'pill' + (donePrep ? ' done' : '') + (isAct ? ' active-slot' : '');
-    pill.textContent = `T${t.index + 1}: ${t.lidRemoved ? `${scrPct}%` : `Cut ${cutPct}%`}`;
+    pill.textContent = `T${t.index + 1}: ${isPrep ? `${scrPct}%` : `Cut ${cutPct}%`}`;
     pill.title = `Tube ${t.index + 1} (${t.top.toFixed(2)} - ${t.base.toFixed(2)} m)`;
     pill.addEventListener('click', () => {
       state.activeTubeIndex = t.index;
@@ -1105,10 +1112,11 @@ function wireUI() {
   });
   $('#qlSearch').addEventListener('input', renderQuickLogChips);
 
-  // Undo / Redo / Reset log buttons
+  // Undo / Redo / Reset / Export log buttons
   $('#btnUndoLog').addEventListener('click', undoLog);
   $('#btnRedoLog').addEventListener('click', redoLog);
   $('#btnResetLog').addEventListener('click', resetHoleLog);
+  $('#btnExportCsvQuick')?.addEventListener('click', () => exportLogCsv(state.dataset, state.intervals, false));
 
   // Bidirectional Geophysics Hover & Click (syncs crosshair + highlights depth directly on 3D core!)
   const bindGeophysCanvas = (canvas) => {
@@ -1144,13 +1152,23 @@ function wireUI() {
   bindGeophysCanvas($('#geophysCanvas'));
   bindGeophysCanvas($('#clipGeophysCanvas'));
 
-  // 3-tube pagination & Prep All 3
+  // Tube pagination, 1-6 tube count selector & Prepped toggle
   $('#prevSet').addEventListener('click', () => switchSet(state.setIndex - 1));
   $('#nextSet').addEventListener('click', () => switchSet(state.setIndex + 1));
-  $('#btnQuickPrep').addEventListener('click', () => {
-    coreScene.quickPrepTube(true);
-    setTool('range');
-    toast('All 3 tubes opened and scraped. Drag along any tube with Log Range to log intervals.');
+  $('#tubeCountSelect').addEventListener('change', (e) => {
+    const n = Math.max(1, Math.min(6, parseInt(e.target.value, 10) || 3));
+    state.tubesPerSet = n;
+    const targetSet = Math.floor(state.activeTubeIndex / n);
+    rebuildSetJumpDropdown();
+    switchSet(targetSet, state.activeTubeIndex);
+  });
+  $('#btnPreppedToggle').addEventListener('click', () => {
+    state.preppedView = !state.preppedView;
+    coreScene.setPreppedView(state.preppedView);
+    $('#btnPreppedToggle').classList.toggle('on', state.preppedView);
+    updateTubeBar();
+    if (state.preppedView && state.tool === 'cut') setTool('range');
+    toast(state.preppedView ? 'Prepped view ON — all tubes shown open & slabbed' : 'Prepped view OFF — showing actual tube prep state');
   });
 
   // Core Log filter (This Set vs Full Hole)
@@ -1279,8 +1297,8 @@ function wireUI() {
     $('#audioIconOff').style.display = muted ? 'block' : 'none';
   });
 
-  // Debrief
-  $('#btnDebrief').addEventListener('click', openDebrief);
+  // Debrief (modal kept available if re-enabled later)
+  $('#btnDebrief')?.addEventListener('click', openDebrief);
   $('#closeDebrief').addEventListener('click', () => { $('#debriefModal').style.display = 'none'; });
   $('#debriefModal').addEventListener('click', (e) => {
     if (e.target.id === 'debriefModal') $('#debriefModal').style.display = 'none';
