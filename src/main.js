@@ -96,8 +96,7 @@ function redrawGeophysics() {
 function setClipboardOpen(open) {
   state.clipboardOpen = open;
   $('#geophysClipboard').style.display = open ? 'flex' : 'none';
-  $('#btnPullGeophys').classList.toggle('active-btn', open);
-  $('#btnDockGeophys').classList.toggle('active', open);
+  $('#btnDockGeophys')?.classList.toggle('active', open);
   if (open) redrawGeophysics();
 }
 
@@ -570,8 +569,6 @@ function updateTubeBar() {
   const vis = visibleTubes();
   if (!vis.length) return;
   const nSets = totalSets();
-  const first = vis[0], last = vis[vis.length - 1];
-  $('#tubeTitle').textContent = `Set ${state.setIndex + 1} / ${nSets} · T${first.index + 1}-T${last.index + 1} (${first.top.toFixed(2)} - ${last.base.toFixed(2)} m)`;
   $('#prevSet').disabled = state.setIndex === 0;
   $('#nextSet').disabled = state.setIndex >= nSets - 1;
 
@@ -584,7 +581,8 @@ function updateTubeBar() {
     const donePrep = t.lidRemoved && scrPct >= 75;
     const pill = document.createElement('span');
     pill.className = 'pill' + (donePrep ? ' done' : '') + (isAct ? ' active-slot' : '');
-    pill.textContent = `T${t.index + 1} (${t.top.toFixed(1)}m): ${t.lidRemoved ? `Scraped ${scrPct}%` : `Cut ${cutPct}%`}`;
+    pill.textContent = `T${t.index + 1}: ${t.lidRemoved ? `${scrPct}%` : `Cut ${cutPct}%`}`;
+    pill.title = `Tube ${t.index + 1} (${t.top.toFixed(2)} - ${t.base.toFixed(2)} m)`;
     pill.addEventListener('click', () => {
       state.activeTubeIndex = t.index;
       coreScene.setActiveTube(t.index);
@@ -597,28 +595,20 @@ function updateTubeBar() {
 }
 
 function updateHudReadout() {
-  const t = activeTube();
   $('#hudDepth').textContent = state.hoverDepth !== null
-    ? `Depth: ${state.hoverDepth.toFixed(2)} m`
-    : 'Depth: -- m';
+    ? `${state.hoverDepth.toFixed(2)} m`
+    : '-- m';
 
-  let hint = '';
-  if (!t) return;
-  if (state.tool === 'pan') {
-    hint = 'Left-drag to pan across the 3-tube bench · Wheel zooms.';
-  } else if (state.tool === 'orbit') {
-    hint = 'Left-drag to orbit camera · Wheel zooms · Space+drag pans.';
-  } else if (state.tool === 'cut') {
-    if (t.lidRemoved) hint = `Tube ${t.index + 1} open. Select Scrape to clean the core · Space+drag or WASD pans.`;
-    else hint = `Drag along both red seams to cut and open (Front ${Math.round(t.cutLeft * 100)}% · Back ${Math.round(t.cutRight * 100)}%) · Space+drag / WASD pans.`;
-  } else if (state.tool === 'scrape') {
-    hint = 'Drag along an open core to scrape off the crust and expose the slab face · Space+drag or WASD pans.';
-  } else if (state.tool === 'poke') {
-    hint = 'Click anywhere on an open core with the knife to test sound and identify the facies.';
-  } else if (state.tool === 'range') {
-    hint = 'Click and drag across any tube (or across tubes) to log · Drag orange contact pins to adjust · Shift = 1 cm snap.';
-  }
-  $('#hudHint').textContent = hint;
+  const toolNames = {
+    pan: 'Pan',
+    orbit: 'Orbit',
+    cut: 'Cut PVC',
+    scrape: 'Scrape',
+    poke: 'Knife',
+    range: 'Log Range'
+  };
+  const hudTool = $('#hudTool');
+  if (hudTool) hudTool.textContent = toolNames[state.tool] || state.tool;
 }
 
 function mergeSelectedInterval() {
@@ -761,13 +751,15 @@ function renderIntervalList() {
     if (!onTable) row.style.opacity = '0.56';
 
     const label = iv.code === 'UNLOGGED' ? 'Unlogged' : `${meta.s}${iv.qual || ''} · ${meta.n}`;
+    const thk = Math.max(0, iv.base - iv.top).toFixed(2);
     row.innerHTML = `
-      <span class="sw" style="background:${meta.col}"></span>
+      <span class="ibar" style="background:${meta.col}"></span>
       <span class="d">${iv.top.toFixed(2)}-${iv.base.toFixed(2)}</span>
       <div>
         <div class="t">${label}</div>
         <div class="s">${iv.desc ? iv.desc.split('\n')[0] : (onTable ? 'On bench' : 'Other tube set')}</div>
       </div>
+      <span class="thk">${thk}m</span>
     `;
     row.addEventListener('click', () => selectIntervalByIndex(idx));
     listEl.appendChild(row);
@@ -1009,9 +1001,63 @@ function wireUI() {
 
   // Pull-up Geophysics Clipboard
   const toggleClip = () => setClipboardOpen(!state.clipboardOpen);
-  $('#btnPullGeophys').addEventListener('click', toggleClip);
   $('#btnDockGeophys').addEventListener('click', toggleClip);
   $('#btnCloseClip').addEventListener('click', () => setClipboardOpen(false));
+
+  // Theme toggle (Unified Dark Studio default + optional Light mode)
+  const applyTheme = (theme) => {
+    const isLight = theme === 'light';
+    if (isLight) document.documentElement.setAttribute('data-theme', 'light');
+    else document.documentElement.removeAttribute('data-theme');
+    $('#themeIconLight').style.display = isLight ? 'none' : 'block';
+    $('#themeIconDark').style.display = isLight ? 'block' : 'none';
+    try { localStorage.setItem('coreShack3d_theme', isLight ? 'light' : 'dark'); } catch {}
+  };
+  try {
+    const savedTheme = localStorage.getItem('coreShack3d_theme');
+    if (savedTheme === 'light') applyTheme('light');
+  } catch {}
+  $('#btnTheme').addEventListener('click', () => {
+    const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+    applyTheme(cur === 'light' ? 'dark' : 'light');
+  });
+
+  // Collapsible right sidebar
+  $('#btnToggleSidebar').addEventListener('click', () => {
+    $('#workspace').classList.toggle('side-collapsed');
+  });
+
+  // Wet/Dry core surface & Overhead Inspection Lamp toggles
+  let wetOn = false;
+  $('#btnWetCore').addEventListener('click', () => {
+    wetOn = !wetOn;
+    coreScene.setWetCore(wetOn);
+    const btn = $('#btnWetCore');
+    btn.classList.toggle('on', wetOn);
+    btn.textContent = wetOn ? 'Wet' : 'Dry';
+    toast(wetOn ? 'Wet core mode — subtle laminations & speckles enhanced' : 'Dry core mode');
+  });
+  let lampOn = false;
+  $('#btnLamp').addEventListener('click', () => {
+    lampOn = !lampOn;
+    coreScene.setLampBoost(lampOn);
+    $('#btnLamp').classList.toggle('on', lampOn);
+  });
+
+  // Help / Shortcuts popover
+  $('#btnHelp').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const pop = $('#helpPop');
+    const open = pop.style.display !== 'block';
+    pop.style.display = open ? 'block' : 'none';
+    $('#btnHelp').classList.toggle('on', open);
+  });
+  window.addEventListener('click', (e) => {
+    if (!e.target.closest('#helpWrap')) {
+      $('#helpPop').style.display = 'none';
+      $('#btnHelp').classList.remove('on');
+    }
+  });
 
   // Quick-Log "Here to Here" Popover controls
   const updQlThk = () => {
@@ -1268,6 +1314,8 @@ function wireUI() {
     } else if (e.key === 'Escape') {
       $('#debriefModal').style.display = 'none';
       $('#knifeCard').style.display = 'none';
+      $('#helpPop').style.display = 'none';
+      $('#btnHelp').classList.remove('on');
       closeQuickLog();
       if (state.clipboardOpen) setClipboardOpen(false);
     }

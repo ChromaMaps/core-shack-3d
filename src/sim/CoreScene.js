@@ -57,6 +57,8 @@ export class CoreScene {
     this.tool = 'cut';
     this.spacePanning = false;
     this.keysDown = new Set();
+    this.wetCore = false;
+    this.lampBoost = false;
     this.dataset = null;
     this.slots = [];
     this.activeTubeIndex = 0;
@@ -128,9 +130,11 @@ export class CoreScene {
 
   setupLighting() {
     const hemi = new THREE.HemisphereLight(0xf7f9ff, 0x3b332b, 0.92);
+    this.hemiLight = hemi;
     this.scene.add(hemi);
 
     const key = new THREE.DirectionalLight(0xfffaf0, 1.4);
+    this.keyLight = key;
     key.position.set(0.35, 2.2, 0.75);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
@@ -648,8 +652,9 @@ export class CoreScene {
       bumpMap: geoBumpTex,
       bumpScale: 0.0044,
       roughnessMap: geoRoughTex,
-      roughness: 1.0,
-      metalness: 0.04
+      roughness: this.wetCore ? 0.36 : 1.0,
+      metalness: this.wetCore ? 0.14 : 0.04,
+      color: new THREE.Color(this.wetCore ? 0xd2cec6 : 0xffffff)
     });
 
     const mudMat = new THREE.MeshStandardMaterial({
@@ -802,6 +807,7 @@ export class CoreScene {
       seamHitMeshes,
       coreHitMeshes,
       carvableMeshes,
+      geoMat,
       nrHitMesh,
       rangeHitBox,
       scrapeAlphaTex,
@@ -904,6 +910,24 @@ export class CoreScene {
     });
     soundEngine.playPeelLid();
     if (this.cb.onTubeChanged) this.cb.onTubeChanged(this.activeTubeIndex);
+  }
+
+  setWetCore(wet) {
+    this.wetCore = !!wet;
+    this.slots.forEach(s => {
+      if (!s.geoMat) return;
+      s.geoMat.roughness = this.wetCore ? 0.36 : 1.0;
+      s.geoMat.metalness = this.wetCore ? 0.14 : 0.04;
+      s.geoMat.color.setHex(this.wetCore ? 0xd2cec6 : 0xffffff);
+      s.geoMat.needsUpdate = true;
+    });
+  }
+
+  setLampBoost(on) {
+    this.lampBoost = !!on;
+    this.renderer.toneMappingExposure = this.lampBoost ? 1.38 : 1.15;
+    if (this.keyLight) this.keyLight.intensity = this.lampBoost ? 1.75 : 1.4;
+    if (this.inspectLight) this.inspectLight.intensity = this.lampBoost ? 0.95 : 0.55;
   }
 
   rollCore(deltaRad = Math.PI / 2) {
