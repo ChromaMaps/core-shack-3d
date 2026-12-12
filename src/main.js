@@ -1,4 +1,5 @@
 import './style.css';
+import './styles/views.css';
 import {
   ZONES,
   getAvailableHoles,
@@ -25,6 +26,13 @@ import { FaciesInspector } from './ui/faciesInspector.js';
 import { Log2DView } from './ui/log2dView.js';
 import { CrossSectionView } from './ui/crossSectionView.js';
 import { EsriMapView } from './ui/esriMapView.js';
+import {
+  cloneIntervals,
+  saveIntervalsToStorage as persistIntervals,
+  loadIntervalsFromStorage,
+  clearHoleStorage,
+  writeIntervalRange
+} from './state/logStore.js';
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -33,7 +41,6 @@ const QUICK_CHIPS_QUAT = ['HO', 'HC', 'HA', 'HD', 'PLLB', 'PLLS', 'PFS', 'PFSG',
 const QUICK_CHIPS_KC = ['KCG', 'KCF', 'KCD', 'KCC6', 'KCC5', 'KCC4', 'KCC3', 'KCC2', 'KCC1', 'KCB3', 'KCB2', 'KCB1', 'KCA', 'KCW', 'NR'];
 const QUICK_CHIPS_DW = ['MIC', 'BIOMIC', 'ARG', 'CLAY', 'MARL', 'COL', 'NR'];
 const QUICK_CHIPS_SYNCRUDE = ['11', '7', '10', '12', '21', '41', '1', '63', '26', '95', '96', 'NR'];
-const STORAGE_PREFIX = 'coreShack3d_log_v1_';
 
 const state = {
   holes: getAvailableHoles(),
@@ -149,10 +156,6 @@ function setClipboardOpen(open) {
   if (open) redrawGeophysics();
 }
 
-function cloneIntervals(list) {
-  return (list || []).map(iv => ({ ...iv }));
-}
-
 function updateUndoButtons() {
   const u = $('#btnUndoLog');
   const r = $('#btnRedoLog');
@@ -161,22 +164,8 @@ function updateUndoButtons() {
 }
 
 function saveIntervalsToStorage() {
-  if (!state.dataset || state.dataset.isMockAll) return;
-  try {
-    localStorage.setItem(STORAGE_PREFIX + state.dataset.hole.id, JSON.stringify(state.intervals));
-  } catch { /* ignore storage quota errors */ }
-}
-
-function loadIntervalsFromStorage(holeId) {
-  try {
-    const raw = localStorage.getItem(STORAGE_PREFIX + holeId);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length && parsed.every(iv => isFinite(iv.top) && isFinite(iv.base))) {
-      return parsed;
-    }
-  } catch { /* ignore corrupt storage */ }
-  return null;
+  if (!state.dataset) return;
+  persistIntervals(state.dataset.hole.id, state.intervals, state.dataset.isMockAll);
 }
 
 function pushUndoSnapshot() {
@@ -237,7 +226,7 @@ function resetHoleLog() {
     desc: ''
   }];
   state.selectedInterval = 0;
-  try { localStorage.removeItem(STORAGE_PREFIX + state.dataset.hole.id); } catch {}
+  clearHoleStorage(state.dataset.hole.id);
   renderIntervalList();
   renderEditor();
   coreScene.renderContacts(state.intervals, state.selectedInterval);
@@ -255,46 +244,13 @@ function recordRecentFacies(code) {
  * trimming/splitting any overlapping intervals so depths stay contiguous and non-overlapping.
  */
 function applyRangeInterval(top, base, code, qual = '', bitumen = '') {
-  const d0 = +Math.min(top, base).toFixed(2);
-  const d1 = +Math.max(top, base).toFixed(2);
-  if (d1 - d0 < 0.04) return;
+  const res = writeIntervalRange(state.intervals, top, base, code, qual, bitumen, state.dataset.scheme);
+  if (!res) return;
   pushUndoSnapshot();
   recordRecentFacies(code);
 
-  const next = [];
-  for (const iv of state.intervals) {
-    if (iv.base <= d0 + 0.001 || iv.top >= d1 - 0.001) {
-      next.push(iv);
-    } else {
-      if (iv.top < d0 - 0.01) next.push({ ...iv, base: d0 });
-      if (iv.base > d1 + 0.01) next.push({ ...iv, top: d1 });
-    }
-  }
-  const newIv = { top: d0, base: d1, code, qual, bitumen, desc: '' };
-  if (code && code !== 'UNLOGGED') {
-    newIv.desc = draftDescription(newIv, state.dataset.scheme);
-  }
-  next.push(newIv);
-  next.sort((a, b) => a.top - b.top);
-
-  // Merge adjacent identical intervals (unlogged OR identical facies+qual+bitumen)
-  const clean = [];
-  for (const iv of next) {
-    const prev = clean[clean.length - 1];
-    if (prev
-      && prev.code === iv.code
-      && (prev.qual || '') === (iv.qual || '')
-      && (prev.bitumen || '') === (iv.bitumen || '')
-      && Math.abs(prev.base - iv.top) < 0.02) {
-      prev.base = iv.base;
-    } else {
-      clean.push(iv);
-    }
-  }
-
-  state.intervals = clean;
-  state.selectedInterval = state.intervals.findIndex(iv => d0 >= iv.top - 0.01 && d1 <= iv.base + 0.01);
-  if (state.selectedInterval < 0) state.selectedInterval = 0;
+  state.intervals = res.intervals;
+  state.selectedInterval = res.selectedIndex;
   saveIntervalsToStorage();
 
   closeQuickLog();

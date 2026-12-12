@@ -3,8 +3,11 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
   generateTubeTextures,
   generatePvcLabelCanvas,
-  generateRulerCanvas
+  generateRulerCanvas,
+  makeSpacerBlockTexture
 } from './geologyTextures.js';
+import { createBenchGroup, create3DTools, createRangeBrackets } from './scene/benchSetup.js';
+import { renderOpticalLoupe } from './scene/loupeRenderer.js';
 import { getFaciesMeta, getTruthAt, getKnifePhysicsAt } from './coreRuns.js';
 import { soundEngine } from './soundEngine.js';
 
@@ -160,86 +163,7 @@ export class CoreScene {
   }
 
   setupBench() {
-    // Realistic heavy-duty brushed stainless/galvanized core-shack inspection table
-    const benchCanvas = document.createElement('canvas');
-    benchCanvas.width = 1024; benchCanvas.height = 1024;
-    const g = benchCanvas.getContext('2d');
-
-    // Satin brushed steel base gradient
-    const bg = g.createLinearGradient(0, 0, 0, 1024);
-    bg.addColorStop(0.0, '#2a2d33');
-    bg.addColorStop(0.25, '#343840');
-    bg.addColorStop(0.5, '#3a3f48');
-    bg.addColorStop(0.75, '#33373f');
-    bg.addColorStop(1.0, '#272a30');
-    g.fillStyle = bg;
-    g.fillRect(0, 0, 1024, 1024);
-
-    // Fine directional brushed-metal streaks
-    for (let i = 0; i < 1800; i++) {
-      g.fillStyle = i % 2 ? 'rgba(255,255,255,0.022)' : 'rgba(0,0,0,0.038)';
-      g.fillRect(Math.random() * 1024, Math.random() * 1024, 60 + Math.random() * 240, 1.5);
-    }
-
-    // Subtle steel table panel seams & drainage grooves
-    g.fillStyle = 'rgba(0,0,0,0.24)';
-    for (let y = 128; y < 1024; y += 128) {
-      g.fillRect(0, y, 1024, 2);
-      g.fillStyle = 'rgba(255,255,255,0.04)';
-      g.fillRect(0, y + 2, 1024, 1);
-      g.fillStyle = 'rgba(0,0,0,0.24)';
-    }
-    // Subtle dark rubberized mat border inset
-    g.strokeStyle = 'rgba(255,255,255,0.06)';
-    g.lineWidth = 4;
-    g.strokeRect(20, 20, 984, 984);
-
-    const benchTex = new THREE.CanvasTexture(benchCanvas);
-    benchTex.colorSpace = THREE.SRGBColorSpace;
-    benchTex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 4);
-
-    // Main steel table deck (wide & deep enough for up to 6 parallel core tubes!)
-    const deckW = 2.15;
-    const deckD = 1.78;
-    this.benchGroup = new THREE.Group();
-    const bench = new THREE.Mesh(
-      new THREE.BoxGeometry(deckW, 0.065, deckD),
-      new THREE.MeshStandardMaterial({ map: benchTex, roughness: 0.56, metalness: 0.36 })
-    );
-    bench.position.set(0, -0.090, 0);
-    bench.receiveShadow = true;
-    this.benchGroup.add(bench);
-
-    // Powder-coated dark steel perimeter frame & lip rails
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0x1d2026, roughness: 0.48, metalness: 0.62 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x5c6370, roughness: 0.38, metalness: 0.72 });
-    const fbGeo = new THREE.BoxGeometry(deckW + 0.05, 0.082, 0.032);
-    const lrGeo = new THREE.BoxGeometry(0.032, 0.082, deckD + 0.05);
-    const frontRim = new THREE.Mesh(fbGeo, frameMat);
-    frontRim.position.set(0, -0.088, deckD / 2 + 0.012);
-    const backRim = new THREE.Mesh(fbGeo, frameMat);
-    backRim.position.set(0, -0.088, -deckD / 2 - 0.012);
-    const leftRim = new THREE.Mesh(lrGeo, frameMat);
-    leftRim.position.set(-deckW / 2 - 0.012, -0.088, 0);
-    const rightRim = new THREE.Mesh(lrGeo, frameMat);
-    rightRim.position.set(deckW / 2 + 0.012, -0.088, 0);
-
-    // Brushed aluminum top edge accent strips
-    const accentFB = new THREE.BoxGeometry(deckW + 0.052, 0.008, 0.034);
-    const frontTrim = new THREE.Mesh(accentFB, trimMat);
-    frontTrim.position.set(0, -0.046, deckD / 2 + 0.012);
-    const backTrim = new THREE.Mesh(accentFB, trimMat);
-    backTrim.position.set(0, -0.046, -deckD / 2 - 0.012);
-
-    // Recessed concrete core-shack floor below the table
-    const floor = new THREE.Mesh(
-      new THREE.PlaneGeometry(8, 8),
-      new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.96, metalness: 0.02 })
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.set(0, -0.22, 0);
-
-    this.benchGroup.add(frontRim, backRim, leftRim, rightRim, frontTrim, backTrim, floor);
+    this.benchGroup = createBenchGroup(this.renderer.capabilities.getMaxAnisotropy());
     this.scene.add(this.benchGroup);
 
     const cursorGeo = new THREE.RingGeometry(CORE_RADIUS + 0.005, CORE_RADIUS + 0.0085, 40);
@@ -251,118 +175,21 @@ export class CoreScene {
   }
 
   setup3DTools() {
-    this.toolMeshGroup = new THREE.Group();
-    this.toolMeshGroup.visible = false;
+    const t = create3DTools();
+    this.toolMeshGroup = t.toolMeshGroup;
+    this.scraperMesh = t.scraperMesh;
+    this.sawMesh = t.sawMesh;
+    this.knifeMesh = t.knifeMesh;
+    this.knifeBladeMat = t.knifeBladeMat;
     this.scene.add(this.toolMeshGroup);
-
-    // 1. Wide Putty Knife / Core Slabbing Scraper
-    this.scraperMesh = new THREE.Group();
-    const blade = new THREE.Mesh(
-      new THREE.BoxGeometry(0.052, 0.0028, 0.072),
-      new THREE.MeshStandardMaterial({ color: 0xdde2e7, metalness: 0.88, roughness: 0.22 })
-    );
-    blade.position.set(0, 0.014, 0.028);
-    blade.rotation.x = -0.48;
-    const edgeGlow = new THREE.Mesh(
-      new THREE.BoxGeometry(0.053, 0.0035, 0.004),
-      new THREE.MeshBasicMaterial({ color: 0xffd18c })
-    );
-    edgeGlow.position.set(0, 0.001, -0.003);
-    const handle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.010, 0.012, 0.085, 14),
-      new THREE.MeshStandardMaterial({ color: 0xc15f3c, roughness: 0.48 })
-    );
-    handle.rotation.x = Math.PI / 2 - 0.48;
-    handle.position.set(0, 0.058, 0.078);
-    this.scraperMesh.add(blade, edgeGlow, handle);
-    this.toolMeshGroup.add(this.scraperMesh);
-
-    // 2. PVC Liner Saw
-    this.sawMesh = new THREE.Group();
-    const sawDisc = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.025, 0.025, 0.003, 24),
-      new THREE.MeshStandardMaterial({ color: 0xd2d7dd, metalness: 0.9, roughness: 0.2 })
-    );
-    sawDisc.rotation.x = Math.PI / 2;
-    sawDisc.position.set(0, 0.018, 0);
-    const sawBody = new THREE.Mesh(
-      new THREE.BoxGeometry(0.05, 0.028, 0.03),
-      new THREE.MeshStandardMaterial({ color: 0xd96b27, roughness: 0.45 })
-    );
-    sawBody.position.set(0, 0.046, 0);
-    this.sawMesh.add(sawDisc, sawBody);
-    this.toolMeshGroup.add(this.sawMesh);
-
-    // 3. Geologist's Pocket Knife (Physical test — tip visibly stains with bitumen/clay!)
-    this.knifeMesh = new THREE.Group();
-    this.knifeBladeMat = new THREE.MeshStandardMaterial({ color: 0xe2e6eb, metalness: 0.9, roughness: 0.18 });
-    const kBlade = new THREE.Mesh(new THREE.ConeGeometry(0.0048, 0.054, 6), this.knifeBladeMat);
-    kBlade.rotation.x = Math.PI;
-    kBlade.position.set(0, 0.027, 0);
-    const kHandle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0085, 0.0095, 0.068, 12),
-      new THREE.MeshStandardMaterial({ color: 0x2d333b, roughness: 0.6 })
-    );
-    kHandle.position.set(0, 0.085, 0);
-    this.knifeMesh.add(kBlade, kHandle);
-    this.toolMeshGroup.add(this.knifeMesh);
   }
 
   setupRangeBracket() {
-    this.rangeGroup = new THREE.Group();
-    this.rangeGroup.visible = false;
-    this.rangeSlotBrackets = [];
-
-    const sleeveMat = new THREE.MeshBasicMaterial({
-      color: 0xe67e45,
-      transparent: true,
-      opacity: 0.24,
-      depthWrite: false
-    });
-    const railMat = new THREE.MeshBasicMaterial({
-      color: 0xffb86c,
-      transparent: true,
-      opacity: 0.92
-    });
-    const gateMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
-    const rulerTickMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
-
-    // Pre-allocate 6 reusable slot brackets (supports 1-6 tubes with zero GPU allocation during drag!)
-    for (let i = 0; i < 6; i++) {
-      const grp = new THREE.Group();
-      grp.visible = false;
-      const sleeve = new THREE.Mesh(
-        new THREE.BoxGeometry(1, CORE_RADIUS * 2.15, CORE_RADIUS * 2.35),
-        sleeveMat
-      );
-      const frontRail = new THREE.Mesh(new THREE.BoxGeometry(1, 0.004, 0.004), railMat);
-      frontRail.position.set(0, CORE_RADIUS * 1.08, CORE_RADIUS * 1.16);
-      const backRail = new THREE.Mesh(new THREE.BoxGeometry(1, 0.004, 0.004), railMat);
-      backRail.position.set(0, CORE_RADIUS * 1.08, -CORE_RADIUS * 1.16);
-
-      const edgeA = new THREE.Mesh(new THREE.BoxGeometry(0.0055, CORE_RADIUS * 2.45, CORE_RADIUS * 2.5), gateMat);
-      const edgeB = new THREE.Mesh(new THREE.BoxGeometry(0.0055, CORE_RADIUS * 2.45, CORE_RADIUS * 2.5), gateMat);
-      // Ruler alignment pointers extending from the core to the yellow tape measure
-      const tickA = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.003, 0.075), rulerTickMat);
-      tickA.position.set(0, -0.050, 0.068);
-      const tickB = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.003, 0.075), rulerTickMat);
-      tickB.position.set(0, -0.050, 0.068);
-
-      grp.add(sleeve, frontRail, backRail, edgeA, edgeB, tickA, tickB);
-      this.rangeGroup.add(grp);
-      this.rangeSlotBrackets.push({ grp, sleeve, frontRail, backRail, edgeA, edgeB, tickA, tickB });
-    }
-    this.scene.add(this.rangeGroup);
-
-    // Crisp vertical hover hairline that aligns core + tape measure in Log Range mode
-    this.rangeHairline = new THREE.Group();
-    this.rangeHairline.visible = false;
-    const hairMat = new THREE.MeshBasicMaterial({ color: 0xffd479, transparent: true, opacity: 0.88 });
-    const hairCore = new THREE.Mesh(new THREE.BoxGeometry(0.003, CORE_RADIUS * 2.35, CORE_RADIUS * 2.35), hairMat);
-    const hairTape = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.003, 0.085), hairMat);
-    hairTape.position.set(0, -0.050, 0.062);
-    this.rangeHairline.add(hairCore, hairTape);
-    this.scene.add(this.rangeHairline);
+    const r = createRangeBrackets(CORE_RADIUS);
+    this.rangeGroup = r.rangeGroup;
+    this.rangeSlotBrackets = r.rangeSlotBrackets;
+    this.rangeHairline = r.rangeHairline;
+    this.scene.add(this.rangeGroup, this.rangeHairline);
   }
 
   showRangeBracket(slotOrDepthA, depthAOrB, maybeDepthB) {
@@ -792,7 +619,7 @@ export class CoreScene {
       if (gapLen < 0.03) continue;
       const midX = ((g0 + g1) / 2 - tube.top) - L / 2;
       const blockW = Math.max(0.022, gapLen - 0.008);
-      const tex = this.makeSpacerBlockTexture(gapLen);
+      const tex = makeSpacerBlockTexture(gapLen);
       const woodMat = new THREE.MeshStandardMaterial({
         map: tex,
         roughness: 0.86,
@@ -969,36 +796,6 @@ export class CoreScene {
     });
   }
 
-  makeSpacerBlockTexture(gapLen) {
-    const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 96;
-    const g = c.getContext('2d');
-    // Warm pine-wood core spacer block grain
-    g.fillStyle = '#cfa971';
-    g.fillRect(0, 0, c.width, c.height);
-    for (let y = 0; y < c.height; y += 3) {
-      g.fillStyle = (y % 6 === 0) ? 'rgba(95,62,28,0.14)' : 'rgba(255,238,200,0.10)';
-      g.fillRect(0, y, c.width, 2);
-    }
-    g.strokeStyle = 'rgba(70,45,20,0.45)';
-    g.lineWidth = 4;
-    g.strokeRect(2, 2, c.width - 4, c.height - 4);
-
-    // Bold black core-shack marker stencil
-    g.fillStyle = '#1b1610';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    const label = gapLen >= 0.22 ? `NR · ${gapLen.toFixed(2)}m` : 'NR';
-    g.font = 'bold 34px "JetBrains Mono", monospace';
-    g.fillText(label, c.width / 2, c.height / 2 + 1);
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
-    return tex;
-  }
-
   computeNrSpans(dataset, tube) {
     const step = 0.02;
     const gaps = [];
@@ -1088,69 +885,11 @@ export class CoreScene {
 
   setLoupe(on) {
     this.loupeEnabled = !!on;
-    const wrap = document.getElementById('loupeWrap');
-    if (wrap && !this.loupeEnabled) wrap.style.display = 'none';
+    if (!this.loupeEnabled) renderOpticalLoupe(this.renderer.domElement, null, false);
   }
 
   renderLoupe() {
-    const wrap = document.getElementById('loupeWrap');
-    const cv = document.getElementById('loupeCanvas');
-    if (!wrap || !cv) return;
-    if (!this.loupeEnabled || !this.pointerPx.inside) {
-      wrap.style.display = 'none';
-      return;
-    }
-    const dom = this.renderer.domElement;
-    const rect = dom.getBoundingClientRect();
-    const dprX = dom.width / Math.max(1, rect.width);
-    const dprY = dom.height / Math.max(1, rect.height);
-    const size = 168;
-    const zoom = 3.4;
-    if (cv.width !== size || cv.height !== size) {
-      cv.width = size;
-      cv.height = size;
-    }
-    const g = cv.getContext('2d');
-    const srcW = (size / zoom) * dprX;
-    const srcH = (size / zoom) * dprY;
-    const sx = this.pointerPx.x * dprX - srcW / 2;
-    const sy = this.pointerPx.y * dprY - srcH / 2;
-
-    g.clearRect(0, 0, size, size);
-    g.save();
-    g.beginPath();
-    g.arc(size / 2, size / 2, size / 2 - 2, 0, Math.PI * 2);
-    g.clip();
-    g.fillStyle = '#141518';
-    g.fillRect(0, 0, size, size);
-    g.imageSmoothingEnabled = true;
-    g.drawImage(dom, sx, sy, srcW, srcH, 0, 0, size, size);
-
-    // Subtle geological reticle crosshair + 3.4x stamp
-    g.strokeStyle = 'rgba(255, 212, 121, 0.55)';
-    g.lineWidth = 1;
-    g.beginPath();
-    g.moveTo(size / 2 - 14, size / 2); g.lineTo(size / 2 - 4, size / 2);
-    g.moveTo(size / 2 + 4, size / 2); g.lineTo(size / 2 + 14, size / 2);
-    g.moveTo(size / 2, size / 2 - 14); g.lineTo(size / 2, size / 2 - 4);
-    g.moveTo(size / 2, size / 2 + 4); g.lineTo(size / 2, size / 2 + 14);
-    g.stroke();
-
-    // Subtle glass reflection highlight
-    const grad = g.createRadialGradient(size * 0.34, size * 0.28, 6, size / 2, size / 2, size * 0.52);
-    grad.addColorStop(0, 'rgba(255,255,255,0.14)');
-    grad.addColorStop(0.55, 'rgba(255,255,255,0)');
-    grad.addColorStop(1, 'rgba(0,0,0,0.22)');
-    g.fillStyle = grad;
-    g.fillRect(0, 0, size, size);
-    g.restore();
-
-    // Position cleanly centered over the cursor (clamped inside stage)
-    const lx = Math.max(size / 2 + 8, Math.min(rect.width - size / 2 - 8, this.pointerPx.x));
-    const ly = Math.max(size / 2 + 8, Math.min(rect.height - size / 2 - 8, this.pointerPx.y));
-    wrap.style.left = `${lx}px`;
-    wrap.style.top = `${ly}px`;
-    wrap.style.display = 'block';
+    renderOpticalLoupe(this.renderer.domElement, this.pointerPx, this.loupeEnabled);
   }
 
   rollCore(deltaRad = Math.PI / 2) {
