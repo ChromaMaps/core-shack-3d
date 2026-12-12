@@ -148,17 +148,45 @@ class SoundEngine {
       osc.connect(g).connect(ctx.destination);
       osc.start(now);
       osc.stop(now + 0.11);
-    } else {
-      // Granular sand/coal crunch
+    } else if (kind === 'coal') {
+      // Crisp brittle glassy snap on coal cleats
+      if (!this.noiseBuf) return;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const filt = ctx.createBiquadFilter();
+      filt.type = 'highpass';
+      filt.frequency.setValueAtTime(2400, now);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.11, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+      src.connect(filt).connect(g).connect(ctx.destination);
+      src.start(now, Math.random(), 0.06);
+    } else if (kind === 'tacky') {
+      // Sticky bitumen-rich sand: damped granular push + low pull
       if (!this.noiseBuf) return;
       const src = ctx.createBufferSource();
       src.buffer = this.noiseBuf;
       const filt = ctx.createBiquadFilter();
       filt.type = 'bandpass';
-      filt.frequency.setValueAtTime(1650, now);
-      filt.Q.setValueAtTime(1.8, now);
+      filt.frequency.setValueAtTime(980, now);
+      filt.frequency.exponentialRampToValueAtTime(520, now + 0.11);
+      filt.Q.setValueAtTime(1.5, now);
       const g = ctx.createGain();
-      g.gain.setValueAtTime(0.1, now);
+      g.gain.setValueAtTime(0.11, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      src.connect(filt).connect(g).connect(ctx.destination);
+      src.start(now, Math.random(), 0.13);
+    } else {
+      // Dry granular sand crunch
+      if (!this.noiseBuf) return;
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const filt = ctx.createBiquadFilter();
+      filt.type = 'bandpass';
+      filt.frequency.setValueAtTime(1850, now);
+      filt.Q.setValueAtTime(2.0, now);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.10, now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
       src.connect(filt).connect(g).connect(ctx.destination);
       src.start(now, Math.random(), 0.1);

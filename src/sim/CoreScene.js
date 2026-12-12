@@ -5,7 +5,7 @@ import {
   generatePvcLabelCanvas,
   generateRulerCanvas
 } from './geologyTextures.js';
-import { getFaciesMeta, getTruthAt } from './coreRuns.js';
+import { getFaciesMeta, getTruthAt, getKnifePhysicsAt } from './coreRuns.js';
 import { soundEngine } from './soundEngine.js';
 
 const CORE_RADIUS = 0.045;
@@ -13,9 +13,7 @@ const MUD_RADIUS = 0.0462;
 const PVC_RADIUS = 0.0495;
 const SEAM_SEGMENTS = 32;
 const SLAB_BINS = 120;
-// Carve off top ~1/3 of diameter, leaving ~2/3 flat slabbed geological face:
-// Cylinder spans [-R, +R] (height 2R). Leaving 2/3 => top flat plane at y = -R + (2/3)*(2R) = +0.333*R.
-const SLAB_TOP_Y = CORE_RADIUS * 0.32;
+const SLAB_TOP_Y = CORE_RADIUS * 0.32; // Carves off top ~1/3, leaving crisp flat 2/3 slab
 const ROW_SPACING = 0.24;
 
 export class CoreScene {
@@ -38,7 +36,7 @@ export class CoreScene {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.14;
+    this.renderer.toneMappingExposure = 1.15;
     container.appendChild(this.renderer.domElement);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -47,6 +45,9 @@ export class CoreScene {
     this.controls.enableZoom = true;
     this.controls.zoomSpeed = 1.15;
     this.controls.enablePan = true;
+    this.controls.panSpeed = 1.1;
+    // Pan strictly parallel to the core bench surface (feels rock-solid!)
+    this.controls.screenSpacePanning = false;
     this.controls.target.set(0, -0.01, 0.02);
     this.controls.minDistance = 0.14;
     this.controls.maxDistance = 3.4;
@@ -54,16 +55,12 @@ export class CoreScene {
     this.controls.update();
 
     this.tool = 'cut';
+    this.spacePanning = false;
+    this.keysDown = new Set();
     this.dataset = null;
-    this.slots = []; // up to 3 visible tubes on the logging bench
+    this.slots = [];
     this.activeTubeIndex = 0;
     this.textureCache = new Map();
-
-    // Head tracking off-axis state
-    this.headTrackActive = false;
-    this.headPose = { x: 0, y: 0, z: 0 };
-    this.baseCamPos = this.camera.position.clone();
-    this.baseTarget = this.controls.target.clone();
 
     // Pointer & interaction state
     this.raycaster = new THREE.Raycaster();
@@ -71,21 +68,26 @@ export class CoreScene {
     this.isPointerDown = false;
     this.lastCutState = { slotIdx: -1, side: null, idx: -1 };
     this.lastScrapeState = { slotIdx: -1, frac: -1 };
+    this.rangeDrag = null; // { slotIdx, startDepth, curDepth }
     this.lastMoveTime = 0;
+    this.knifeRecoil = 0;
+    this.knifeStainTimer = 0;
 
     // Scene groups
     this.rackGroup = new THREE.Group();
     this.scene.add(this.rackGroup);
     this.contactGroup = new THREE.Group();
     this.scene.add(this.contactGroup);
+    this.intervalBarMeshes = [];
 
-    // Particles (PVC shavings + curled mud/bitumen slab parings)
+    // Particles
     this.particles = [];
     this.chipGeo = new THREE.BoxGeometry(0.0055, 0.0032, 0.0075);
 
     this.setupLighting();
     this.setupBench();
     this.setup3DTools();
+    this.setupRangeBracket();
     this.setupEvents();
 
     this.clock = new THREE.Clock();
@@ -93,10 +95,10 @@ export class CoreScene {
   }
 
   setupLighting() {
-    const hemi = new THREE.HemisphereLight(0xf7f9ff, 0x3b332b, 0.9);
+    const hemi = new THREE.HemisphereLight(0xf7f9ff, 0x3b332b, 0.92);
     this.scene.add(hemi);
 
-    const key = new THREE.DirectionalLight(0xfffaf0, 1.38);
+    const key = new THREE.DirectionalLight(0xfffaf0, 1.4);
     key.position.set(0.35, 2.2, 0.75);
     key.castShadow = true;
     key.shadow.mapSize.set(2048, 2048);
@@ -109,12 +111,11 @@ export class CoreScene {
     key.shadow.bias = -0.0005;
     this.scene.add(key);
 
-    const rim = new THREE.DirectionalLight(0xc8dcf8, 0.58);
+    const rim = new THREE.DirectionalLight(0xc8dcf8, 0.6);
     rim.position.set(-0.6, 1.1, -1.3);
     this.scene.add(rim);
 
-    // Raking inspection lamp that tracks cursor across the 3-tube bench
-    this.inspectLight = new THREE.PointLight(0xffe7c2, 0.52, 0.85, 1.5);
+    this.inspectLight = new THREE.PointLight(0xffe7c2, 0.55, 0.9, 1.5);
     this.inspectLight.position.set(0, 0.25, 0.14);
     this.scene.add(this.inspectLight);
   }
@@ -139,7 +140,6 @@ export class CoreScene {
     benchTex.wrapS = benchTex.wrapT = THREE.RepeatWrapping;
     benchTex.repeat.set(3, 2);
 
-    // Wide 3-tube core logging table
     const bench = new THREE.Mesh(
       new THREE.BoxGeometry(3.4, 0.08, 1.85),
       new THREE.MeshStandardMaterial({ map: benchTex, roughness: 0.88, metalness: 0.05 })
@@ -155,7 +155,6 @@ export class CoreScene {
     wall.position.set(0, 0.95, -0.94);
     this.scene.add(wall);
 
-    // Laser depth cursor ring (follows hover depth on whichever of the 3 tubes you point at)
     const cursorGeo = new THREE.RingGeometry(CORE_RADIUS + 0.005, CORE_RADIUS + 0.0085, 40);
     const cursorMat = new THREE.MeshBasicMaterial({ color: 0xffd479, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
     this.depthCursor = new THREE.Mesh(cursorGeo, cursorMat);
@@ -207,12 +206,10 @@ export class CoreScene {
     this.sawMesh.add(sawDisc, sawBody);
     this.toolMeshGroup.add(this.sawMesh);
 
-    // 3. Geologist's Pocket Knife (Poke Test)
+    // 3. Geologist's Pocket Knife (Physical test — tip visibly stains with bitumen/clay!)
     this.knifeMesh = new THREE.Group();
-    const kBlade = new THREE.Mesh(
-      new THREE.ConeGeometry(0.0048, 0.054, 6),
-      new THREE.MeshStandardMaterial({ color: 0xe2e6eb, metalness: 0.9, roughness: 0.18 })
-    );
+    this.knifeBladeMat = new THREE.MeshStandardMaterial({ color: 0xe2e6eb, metalness: 0.9, roughness: 0.18 });
+    const kBlade = new THREE.Mesh(new THREE.ConeGeometry(0.0048, 0.054, 6), this.knifeBladeMat);
     kBlade.rotation.x = Math.PI;
     kBlade.position.set(0, 0.027, 0);
     const kHandle = new THREE.Mesh(
@@ -224,91 +221,108 @@ export class CoreScene {
     this.toolMeshGroup.add(this.knifeMesh);
   }
 
+  setupRangeBracket() {
+    this.rangeGroup = new THREE.Group();
+    this.rangeGroup.visible = false;
+    this.rangeHighlight = new THREE.Mesh(
+      new THREE.BoxGeometry(1, CORE_RADIUS * 2.15, CORE_RADIUS * 2.3),
+      new THREE.MeshBasicMaterial({ color: 0xd97757, transparent: true, opacity: 0.28, depthWrite: false })
+    );
+    const endMat = new THREE.MeshBasicMaterial({ color: 0xffb36b });
+    this.rangeEdgeA = new THREE.Mesh(new THREE.BoxGeometry(0.005, CORE_RADIUS * 2.35, CORE_RADIUS * 2.4), endMat);
+    this.rangeEdgeB = new THREE.Mesh(new THREE.BoxGeometry(0.005, CORE_RADIUS * 2.35, CORE_RADIUS * 2.4), endMat);
+    this.rangeGroup.add(this.rangeHighlight, this.rangeEdgeA, this.rangeEdgeB);
+    this.scene.add(this.rangeGroup);
+  }
+
+  showRangeBracket(slot, depthA, depthB) {
+    if (!slot) { this.rangeGroup.visible = false; return; }
+    const d0 = Math.max(slot.tube.top, Math.min(depthA, depthB));
+    const d1 = Math.min(slot.tube.base, Math.max(depthA, depthB));
+    const L = slot.tube.length;
+    const x0 = (d0 - slot.tube.top) - L / 2;
+    const x1 = (d1 - slot.tube.top) - L / 2;
+    const w = Math.max(0.008, x1 - x0);
+    const mid = (x0 + x1) / 2;
+
+    this.rangeGroup.visible = true;
+    this.rangeGroup.position.set(0, 0.004, slot.zRow);
+    this.rangeHighlight.scale.set(w, 1, 1);
+    this.rangeHighlight.position.set(mid, 0, 0);
+    this.rangeEdgeA.position.set(x0, 0, 0);
+    this.rangeEdgeB.position.set(x1, 0, 0);
+  }
+
+  clearRangeBracket() {
+    this.rangeGroup.visible = false;
+  }
+
   setTool(tool) {
     this.tool = tool;
     this.updateControlsMode();
     this.scraperMesh.visible = tool === 'scrape';
     this.sawMesh.visible = tool === 'cut';
     this.knifeMesh.visible = tool === 'poke';
-    if (tool === 'orbit' || tool === 'contact') {
+    if (tool === 'orbit' || tool === 'pan' || tool === 'range') {
       this.toolMeshGroup.visible = false;
+    }
+    if (tool !== 'range') this.clearRangeBracket();
+    this.updateCursor();
+  }
+
+  updateCursor() {
+    if (this.spacePanning || this.tool === 'pan') {
+      this.renderer.domElement.style.cursor = this.isPointerDown ? 'grabbing' : 'grab';
+      return;
     }
     const cursorMap = {
       orbit: 'grab',
       cut: 'crosshair',
       scrape: 'none',
       poke: 'crosshair',
-      contact: 'cell'
+      range: 'ew-resize'
     };
-    this.renderer.domElement.style.cursor = cursorMap[tool] || 'default';
+    this.renderer.domElement.style.cursor = cursorMap[this.tool] || 'default';
   }
 
   updateControlsMode() {
-    if (this.headTrackActive) {
-      this.controls.enabled = false;
-      return;
-    }
-    // Always keep OrbitControls enabled so mouse wheel zoom & right-drag pan work in EVERY tool!
     this.controls.enabled = true;
     this.controls.enableZoom = true;
-    if (this.tool === 'orbit') {
+
+    if (this.spacePanning || this.tool === 'pan') {
+      this.controls.mouseButtons = {
+        LEFT: THREE.MOUSE.PAN,
+        MIDDLE: THREE.MOUSE.ROTATE,
+        RIGHT: THREE.MOUSE.ROTATE
+      };
+    } else if (this.tool === 'orbit') {
       this.controls.mouseButtons = {
         LEFT: THREE.MOUSE.ROTATE,
-        MIDDLE: THREE.MOUSE.DOLLY,
+        MIDDLE: THREE.MOUSE.PAN,
         RIGHT: THREE.MOUSE.PAN
       };
     } else {
-      // Left-click operates the active core tool; Middle rotates; Right pans; Wheel zooms!
+      // Tool active on Left-click; Middle-drag pans naturally; Space+Left pans naturally; Wheel always zooms!
       this.controls.mouseButtons = {
         LEFT: null,
-        MIDDLE: THREE.MOUSE.ROTATE,
-        RIGHT: THREE.MOUSE.PAN
+        MIDDLE: THREE.MOUSE.PAN,
+        RIGHT: THREE.MOUSE.ROTATE
       };
     }
-  }
-
-  setHeadTracking(enabled) {
-    this.headTrackActive = enabled;
-    if (enabled) {
-      this.baseCamPos.copy(this.camera.position);
-      this.baseTarget.copy(this.controls.target);
-    } else {
-      this.camera.position.copy(this.baseCamPos);
-      this.camera.lookAt(this.baseTarget);
-      this.camera.updateProjectionMatrix();
-    }
-    this.updateControlsMode();
-  }
-
-  updateHeadPose(pose) {
-    this.headPose = pose;
   }
 
   zoomBy(factor) {
-    if (this.headTrackActive) {
-      const dir = this.baseCamPos.clone().sub(this.baseTarget);
-      const next = Math.max(0.16, Math.min(3.2, dir.length() * factor));
-      dir.setLength(next);
-      this.baseCamPos.copy(this.baseTarget).add(dir);
-    } else {
-      const dir = this.camera.position.clone().sub(this.controls.target);
-      const next = Math.max(this.controls.minDistance, Math.min(this.controls.maxDistance, dir.length() * factor));
-      dir.setLength(next);
-      this.camera.position.copy(this.controls.target).add(dir);
-      this.controls.update();
-    }
-  }
-
-  fitTable() {
-    this.baseCamPos.set(0, 0.82, 0.92);
-    this.baseTarget.set(0, -0.01, 0.02);
-    this.camera.position.copy(this.baseCamPos);
-    this.controls.target.copy(this.baseTarget);
+    const dir = this.camera.position.clone().sub(this.controls.target);
+    const next = Math.max(this.controls.minDistance, Math.min(this.controls.maxDistance, dir.length() * factor));
+    dir.setLength(next);
+    this.camera.position.copy(this.controls.target).add(dir);
     this.controls.update();
   }
 
-  recenterCamera() {
-    this.fitTable();
+  fitTable() {
+    this.camera.position.set(0, 0.82, 0.92);
+    this.controls.target.set(0, -0.01, 0.02);
+    this.controls.update();
   }
 
   getActiveSlot() {
@@ -326,14 +340,11 @@ export class CoreScene {
     });
   }
 
-  /**
-   * Loads a rack of up to 3 tubes onto the core shack table simultaneously!
-   */
   loadTubeSet(dataset, tubesSubset, activeTubeIndex) {
     this.dataset = dataset;
     this.activeTubeIndex = activeTubeIndex;
+    this.clearRangeBracket();
 
-    // Dispose previous rack
     while (this.rackGroup.children.length) {
       const obj = this.rackGroup.children.pop();
       obj.traverse(n => { if (n.geometry) n.geometry.dispose(); });
@@ -395,7 +406,7 @@ export class CoreScene {
     const mudBumpTex = makeTex(texPack.mudBump, false);
     const scrapeAlphaTex = makeTex(tube.scrapeMask, false);
 
-    // Steel V-cradle rails for this row
+    // Steel V-cradle rails
     const railMat = new THREE.MeshStandardMaterial({ color: 0x50555d, roughness: 0.45, metalness: 0.65 });
     for (const zOff of [-0.044, 0.044]) {
       const rail = new THREE.Mesh(new THREE.BoxGeometry(L + 0.06, 0.022, 0.013), railMat);
@@ -405,13 +416,13 @@ export class CoreScene {
       group.add(rail);
     }
 
-    // Active row indicator bar on left end of cradle
+    // Active row indicator bar
     const activeLedMat = new THREE.MeshStandardMaterial({ color: 0x454950, roughness: 0.4 });
     const ledBar = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.012, 0.11), activeLedMat);
     ledBar.position.set(-L / 2 - 0.036, -0.044, 0);
     group.add(ledBar);
 
-    // Metric yellow steel tape ruler right in front of this tube
+    // Yellow metric steel tape ruler aligned accurately to [tube.top, tube.base]
     const rulerCanvas = generateRulerCanvas(tube);
     const rulerTex = new THREE.CanvasTexture(rulerCanvas);
     rulerTex.colorSpace = THREE.SRGBColorSpace;
@@ -425,7 +436,7 @@ export class CoreScene {
     rulerMesh.receiveShadow = true;
     group.add(rulerMesh);
 
-    // Bottom PVC Half-Liner (Y_world <= 0)
+    // Bottom PVC Half-Liner
     const pvcBottomMat = new THREE.MeshStandardMaterial({
       color: 0xd7d4cb,
       roughness: 0.55,
@@ -439,7 +450,7 @@ export class CoreScene {
     pvcBottom.castShadow = true;
     group.add(pvcBottom);
 
-    // End caps (Green = TOP, Red = BASE)
+    // End caps
     const capGeo = new THREE.CylinderGeometry(PVC_RADIUS + 0.002, PVC_RADIUS + 0.002, 0.014, 28);
     const topCap = new THREE.Mesh(capGeo, new THREE.MeshStandardMaterial({ color: 0x3b6e4c, roughness: 0.5 }));
     topCap.rotation.z = -Math.PI / 2;
@@ -449,7 +460,7 @@ export class CoreScene {
     baseCap.position.x = L / 2 + 0.008;
     group.add(topCap, baseCap);
 
-    // Rotatable Carvable Core Assembly
+    // Carvable 2/3-Slab Core Cylinder Assembly
     const coreRollGroup = new THREE.Group();
     coreRollGroup.rotation.x = tube.rotationAngle || 0;
     group.add(coreRollGroup);
@@ -457,7 +468,7 @@ export class CoreScene {
     const geoMat = new THREE.MeshStandardMaterial({
       map: geoDiffTex,
       bumpMap: geoBumpTex,
-      bumpScale: 0.0042,
+      bumpScale: 0.0044,
       roughnessMap: geoRoughTex,
       roughness: 1.0,
       metalness: 0.04
@@ -521,14 +532,13 @@ export class CoreScene {
       carvableMeshes.push(mudMesh);
     }
 
-    // Invisible full-length hit cylinder (covers NR voids too)
     const fullHitGeo = new THREE.CylinderGeometry(MUD_RADIUS + 0.002, MUD_RADIUS + 0.002, L, 24, 1, true);
     const nrHitMesh = new THREE.Mesh(fullHitGeo, new THREE.MeshBasicMaterial({ visible: false }));
     nrHitMesh.rotation.z = -Math.PI / 2;
     nrHitMesh.userData.slotIdx = slotIdx;
     group.add(nrHitMesh);
 
-    // Removable Top PVC Half-Liner (Y_world >= 0) + Cut Seams
+    // Top PVC Half-Liner + Cut Seams
     const topLidGroup = new THREE.Group();
     const labelCanvas = generatePvcLabelCanvas(dataset.hole.id, tube);
     const labelTex = new THREE.CanvasTexture(labelCanvas);
@@ -612,15 +622,10 @@ export class CoreScene {
       targetRotX: tube.rotationAngle || 0
     };
 
-    // Reapply any previously carved 2/3 slab geometry for this tube!
     this.updateSlabGeometry(slot);
     return slot;
   }
 
-  /**
-   * Physically carves the top ~1/3 off the cylinder geometry wherever tube.slabProfile[bin] > 0,
-   * leaving a crisp flat 2/3-height slabbed geological face!
-   */
   updateSlabGeometry(slot) {
     const prof = slot.tube.slabProfile;
     if (!prof) return;
@@ -633,23 +638,18 @@ export class CoreScene {
       const v1 = geom.userData.v1;
       const segLen = geom.userData.segLen;
       const isMud = !!mesh.userData.isCore;
-      const cutLimit = -(SLAB_TOP_Y + (isMud ? 0.0008 : 0)); // local -X == world +Y
+      const cutLimit = -(SLAB_TOP_Y + (isMud ? 0.0008 : 0));
 
       let changed = false;
       for (let i = 0; i < pos.count; i++) {
         const i3 = i * 3;
-        const ox = orig[i3];
-        const oy = orig[i3 + 1];
-        const oz = orig[i3 + 2];
-
-        // Map local Y (-segLen/2..+segLen/2) to tube fraction (0..1)
+        const ox = orig[i3], oy = orig[i3 + 1], oz = orig[i3 + 2];
         const localFrac = Math.max(0, Math.min(1, (oy + segLen / 2) / segLen));
         const tubeFrac = v0 + localFrac * (v1 - v0);
         const bin = Math.min(SLAB_BINS - 1, Math.max(0, Math.floor(tubeFrac * SLAB_BINS)));
         const carve = prof[bin];
 
         if (carve > 0.001 && ox < cutLimit) {
-          // Flatten top arch smoothly down to the flat 2/3 slab chord plane!
           const newX = ox + (cutLimit - ox) * carve;
           pos.setXYZ(i, newX, oy, oz);
           changed = true;
@@ -702,7 +702,6 @@ export class CoreScene {
       s.lidAnim = 1;
       s.topLidGroup.visible = false;
 
-      // Carve full 2/3 flat slab across tube + clear top mud cake
       t.slabProfile.fill(1);
       this.updateSlabGeometry(s);
 
@@ -728,6 +727,7 @@ export class CoreScene {
       const c = this.contactGroup.children.pop();
       if (c.geometry) c.geometry.dispose();
     }
+    this.intervalBarMeshes = [];
     if (!this.slots.length || !intervals) return;
 
     this.slots.forEach(slot => {
@@ -747,19 +747,19 @@ export class CoreScene {
           this.contactGroup.add(ring);
 
           const pin = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.0012, 0.0012, 0.042, 8),
+            new THREE.CylinderGeometry(0.0012, 0.0012, 0.036, 8),
             new THREE.MeshStandardMaterial({ color: 0xf4f1ea, metalness: 0.4, roughness: 0.4 })
           );
-          pin.position.set(x, CORE_RADIUS + 0.020, zRow);
+          pin.position.set(x, CORE_RADIUS + 0.018, zRow);
           const head = new THREE.Mesh(
-            new THREE.SphereGeometry(0.0052, 12, 12),
+            new THREE.SphereGeometry(0.0048, 12, 12),
             new THREE.MeshStandardMaterial({ color: 0xc15f3c, roughness: 0.3 })
           );
-          head.position.set(x, CORE_RADIUS + 0.042, zRow);
+          head.position.set(x, CORE_RADIUS + 0.037, zRow);
           this.contactGroup.add(pin, head);
         }
 
-        // Color-coded interval ribbon along back edge of each tube cradle
+        // Clickable color-coded interval ribbon along back edge of each tube cradle
         const a = Math.max(tube.top, iv.top);
         const b = Math.min(tube.base, iv.base);
         if (b - a > 0.005) {
@@ -768,15 +768,17 @@ export class CoreScene {
           const x = ((a + b) / 2 - tube.top) - L / 2;
           const isSel = idx === selectedIndex;
           const bar = new THREE.Mesh(
-            new THREE.BoxGeometry(w - 0.003, isSel ? 0.009 : 0.005, isSel ? 0.020 : 0.013),
+            new THREE.BoxGeometry(w - 0.003, isSel ? 0.010 : 0.006, isSel ? 0.022 : 0.016),
             new THREE.MeshStandardMaterial({
               color: new THREE.Color(meta.col || '#ccc'),
               emissive: isSel ? new THREE.Color(0x4a2414) : new THREE.Color(0x000000),
-              roughness: 0.6
+              roughness: 0.55
             })
           );
-          bar.position.set(x, -0.048, zRow - 0.068);
+          bar.position.set(x, -0.047, zRow - 0.068);
+          bar.userData.intervalIndex = idx;
           this.contactGroup.add(bar);
+          this.intervalBarMeshes.push(bar);
         }
       });
     });
@@ -792,48 +794,147 @@ export class CoreScene {
     };
 
     dom.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return; // Right/Middle buttons handled natively by OrbitControls!
+      if (e.button !== 0) return;
       updatePointer(e);
       this.isPointerDown = true;
+      this.updateCursor();
+      if (this.spacePanning || this.tool === 'pan' || this.tool === 'orbit') return;
+
       this.lastCutState = { slotIdx: -1, side: null, idx: -1 };
       this.lastScrapeState = { slotIdx: -1, frac: -1 };
+
+      // Check if clicking an existing logged interval bar to select it directly
+      if (this.tool === 'range') {
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+        const barHit = this.raycaster.intersectObjects(this.intervalBarMeshes, false);
+        if (barHit.length && this.cb.onSelectInterval) {
+          this.cb.onSelectInterval(barHit[0].object.userData.intervalIndex, e.clientX, e.clientY);
+          return;
+        }
+        this.handleRangeDown(e);
+        return;
+      }
 
       if (this.tool === 'cut') this.handleCutDrag();
       else if (this.tool === 'scrape') this.handleScrapeDrag();
       else if (this.tool === 'poke') this.handlePokeClick();
-      else if (this.tool === 'contact') this.handleContactClick();
     });
 
-    window.addEventListener('pointerup', () => {
+    window.addEventListener('pointerup', (e) => {
+      if (this.rangeDrag) {
+        this.handleRangeUp(e);
+      }
       this.isPointerDown = false;
       this.lastCutState = { slotIdx: -1, side: null, idx: -1 };
       this.lastScrapeState = { slotIdx: -1, frac: -1 };
+      this.updateCursor();
     });
 
     dom.addEventListener('pointermove', (e) => {
       updatePointer(e);
       this.handleHover();
-      if (!this.isPointerDown) return;
+      if (!this.isPointerDown || this.spacePanning) return;
       if (this.tool === 'cut') this.handleCutDrag();
       else if (this.tool === 'scrape') this.handleScrapeDrag();
+      else if (this.tool === 'range' && this.rangeDrag) this.handleRangeMove(e);
     });
 
-    dom.addEventListener('wheel', (e) => {
-      // Allow smooth mouse-wheel zoom in Head Tracking mode too
-      if (this.headTrackActive) {
+    // Spacebar hold = instant Pan in ANY tool! WASD / Arrows = smooth glide pan!
+    window.addEventListener('keydown', (e) => {
+      const tag = (e.target.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.code === 'Space' && !this.spacePanning) {
         e.preventDefault();
-        this.zoomBy(e.deltaY > 0 ? 1.09 : 0.91);
+        this.spacePanning = true;
+        this.updateControlsMode();
+        this.updateCursor();
       }
-    }, { passive: false });
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        this.keysDown.add(e.code);
+      }
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'Space') {
+        this.spacePanning = false;
+        this.updateControlsMode();
+        this.updateCursor();
+      }
+      this.keysDown.delete(e.code);
+    });
 
     this.resizeObs = new ResizeObserver(() => {
       const w = this.container.clientWidth || 800;
       const h = this.container.clientHeight || 600;
       this.camera.aspect = w / h;
-      if (!this.headTrackActive) this.camera.updateProjectionMatrix();
+      this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
     });
     this.resizeObs.observe(this.container);
+  }
+
+  snapDepth(z, fine = false) {
+    const step = fine ? 0.01 : 0.05;
+    return +(Math.round(z / step) * step).toFixed(2);
+  }
+
+  handleRangeDown(e) {
+    if (!this.slots.length) return;
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hits = this.raycaster.intersectObjects(this.slots.map(s => s.nrHitMesh), false);
+    if (!hits.length) return;
+
+    const hit = hits[0];
+    const slot = this.slots[hit.object.userData.slotIdx];
+    if (!slot) return;
+    this.selectSlot(slot);
+
+    const L = slot.tube.length;
+    const frac = Math.max(0, Math.min(1, (hit.point.x + L / 2) / L));
+    const d = this.snapDepth(slot.tube.top + frac * L, e.shiftKey);
+    this.rangeDrag = { slotIdx: slot.slotIdx, startDepth: d, curDepth: d };
+    this.showRangeBracket(slot, d, d);
+    if (this.cb.onRangePreview) this.cb.onRangePreview(d, d);
+  }
+
+  handleRangeMove(e) {
+    const slot = this.slots[this.rangeDrag.slotIdx];
+    if (!slot) return;
+    // Project pointer onto a horizontal plane through this tube's centerline for ultra-smooth dragging
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const pt = new THREE.Vector3();
+    if (!this.raycaster.ray.intersectPlane(plane, pt)) return;
+
+    const L = slot.tube.length;
+    const frac = Math.max(0, Math.min(1, (pt.x + L / 2) / L));
+    const d = this.snapDepth(slot.tube.top + frac * L, e.shiftKey);
+    this.rangeDrag.curDepth = d;
+    this.showRangeBracket(slot, this.rangeDrag.startDepth, d);
+    if (this.cb.onRangePreview) {
+      this.cb.onRangePreview(Math.min(this.rangeDrag.startDepth, d), Math.max(this.rangeDrag.startDepth, d));
+    }
+  }
+
+  handleRangeUp(e) {
+    const drag = this.rangeDrag;
+    this.rangeDrag = null;
+    if (!drag) return;
+    const slot = this.slots[drag.slotIdx];
+    const top = Math.min(drag.startDepth, drag.curDepth);
+    const base = Math.max(drag.startDepth, drag.curDepth);
+    if (base - top >= 0.04) {
+      soundEngine.playPinPop();
+      if (this.cb.onRangeSelected) {
+        this.cb.onRangeSelected(top, base, e.clientX, e.clientY);
+      }
+    } else {
+      // Single click on a tube in Log Range mode -> select existing interval at that depth!
+      this.clearRangeBracket();
+      if (this.cb.onClickDepthInRange) {
+        this.cb.onClickDepthInRange(top, e.clientX, e.clientY);
+      }
+    }
   }
 
   handleHover() {
@@ -863,18 +964,20 @@ export class CoreScene {
       this.depthCursor.position.set(pt.x, 0, slot.zRow);
       this.inspectLight.position.set(pt.x, 0.24, slot.zRow + 0.14);
 
-      if (this.tool === 'cut' || this.tool === 'scrape' || this.tool === 'poke') {
+      if (!this.spacePanning && (this.tool === 'cut' || this.tool === 'scrape' || this.tool === 'poke')) {
         this.toolMeshGroup.visible = true;
         this.toolMeshGroup.position.copy(pt);
         if (this.tool === 'scrape') {
-          // Press putty knife into a realistic 2/3 slab shaving angle when dragging!
           this.toolMeshGroup.position.y = Math.max(SLAB_TOP_Y, pt.y);
           this.toolMeshGroup.rotation.set(this.isPointerDown ? 0.34 : 0.08, 0, this.isPointerDown ? -0.18 : 0);
         } else if (this.tool === 'cut') {
           this.toolMeshGroup.rotation.set(0, 0, this.isPointerDown ? -0.16 : 0);
-        } else {
+        } else if (this.tool === 'poke') {
+          this.toolMeshGroup.position.y += this.knifeRecoil;
           this.toolMeshGroup.rotation.set(0, 0, 0);
         }
+      } else {
+        this.toolMeshGroup.visible = false;
       }
 
       if (this.cb.onHoverDepth) this.cb.onHoverDepth(depth, slot.tube.index);
@@ -893,7 +996,6 @@ export class CoreScene {
     const hits = this.raycaster.intersectObjects(allSeams, false);
 
     if (!hits.length) {
-      // Check if clicking a ready-to-peel top PVC shell
       const readyTops = this.slots
         .filter(s => !s.tube.lidRemoved && s.tube.cutLeft >= 0.85 && s.tube.cutRight >= 0.85)
         .map(s => s.pvcTopMesh);
@@ -957,10 +1059,9 @@ export class CoreScene {
     const hits = this.raycaster.intersectObjects(openMeshes, false);
 
     if (!hits.length) {
-      // Check if trying to scrape a closed PVC tube
       const closedTops = this.slots.filter(s => !s.tube.lidRemoved).map(s => s.pvcTopMesh);
       if (this.raycaster.intersectObjects(closedTops, false).length && this.cb.onToast) {
-        this.cb.onToast('Cut both PVC seams and peel the lid off this tube first!', true);
+        this.cb.onToast('Cut both PVC seams and peel the lid off this tube first.', true);
       }
       return;
     }
@@ -977,32 +1078,27 @@ export class CoreScene {
     const f1 = Math.max(prevFrac, frac);
     this.lastScrapeState = { slotIdx: slot.slotIdx, frac };
 
-    // 1. Physically carve the top 1/3 off the 3D core cylinder along [f0, f1] (leaving crisp flat 2/3 slab!)
+    // Carve top ~1/3 off into flat 2/3 geological slab face
     const prof = slot.tube.slabProfile;
     const b0 = Math.max(0, Math.floor((f0 - 0.022) * SLAB_BINS));
     const b1 = Math.min(SLAB_BINS - 1, Math.ceil((f1 + 0.022) * SLAB_BINS));
     let carvedDelta = 0;
     for (let b = b0; b <= b1; b++) {
       const before = prof[b];
-      // Smooth 2-pass shaving or crisp single-stroke slab cut
       const next = Math.min(1, before + 0.58);
       if (next > before) {
         prof[b] = next;
         carvedDelta += (next - before);
       }
     }
-    if (carvedDelta > 0) {
-      this.updateSlabGeometry(slot);
-    }
+    if (carvedDelta > 0) this.updateSlabGeometry(slot);
 
-    // 2. Simultaneously strip the mud-cake alpha mask cleanly across the top carved arch!
     const mc = slot.tube.scrapeMask;
     const g = mc.getContext('2d', { willReadFrequently: true });
     const mw = mc.width, mh = mc.height;
     const y0 = Math.max(0, Math.floor((f0 - 0.024) * mh));
     const y1 = Math.min(mh, Math.ceil((f1 + 0.024) * mh));
 
-    // Top 1/3 arch of the cylinder in u corresponds to centered around hit.uv.x (and full top face ~55% width)
     const cx = hit.uv.x * mw;
     const bandHalfW = mw * 0.24;
     for (const ox of [0, -mw, mw]) {
@@ -1016,12 +1112,10 @@ export class CoreScene {
     }
     slot.scrapeAlphaTex.needsUpdate = true;
 
-    // 3. Recompute tube scrape progress from slabProfile average!
     let sum = 0;
     for (let i = 0; i < SLAB_BINS; i++) sum += prof[i];
     slot.tube.scrapeProgress = Math.min(1, sum / (SLAB_BINS * 0.92));
 
-    // 4. Spawn chunky curled mud + bitumen shavings peeling off the putty knife blade!
     const depth = slot.tube.top + frac * L;
     const seg = getTruthAt(this.dataset, depth);
     const meta = seg ? getFaciesMeta(seg.code, this.dataset.scheme) : { g: 'S' };
@@ -1048,33 +1142,25 @@ export class CoreScene {
     this.selectSlot(slot);
 
     if (!slot.tube.lidRemoved) {
-      if (this.cb.onToast) this.cb.onToast('Open this PVC tube first to knife-test the core!', true);
+      soundEngine.playPoke('hollow');
       return;
     }
 
     const L = slot.tube.length;
     const frac = Math.max(0, Math.min(1, (hit.point.x + L / 2) / L));
     const depth = +(slot.tube.top + frac * L).toFixed(2);
-    this.spawnParticles(hit.point, 0xe8dfd0, 6);
-    if (this.cb.onPokeDepth) this.cb.onPokeDepth(depth, slot.tube.index);
-  }
-
-  handleContactClick() {
-    if (!this.slots.length) return;
-    this.raycaster.setFromCamera(this.pointer, this.camera);
-    const hits = this.raycaster.intersectObjects(this.slots.map(s => s.nrHitMesh), false);
-    if (!hits.length) return;
-
-    const hit = hits[0];
-    const slot = this.slots[hit.object.userData.slotIdx];
-    if (!slot) return;
-    this.selectSlot(slot);
-
-    const L = slot.tube.length;
-    const frac = Math.max(0, Math.min(1, (hit.point.x + L / 2) / L));
-    const depth = +(slot.tube.top + frac * L).toFixed(2);
-    soundEngine.playPinPop();
-    if (this.cb.onAddContact) this.cb.onAddContact(depth, slot.tube.index);
+    // Pure physical response: sound + chips + blade recoil + bitumen/clay stain (no AI hint text!)
+    const phys = getKnifePhysicsAt(this.dataset, depth);
+    soundEngine.playPoke(phys.sound);
+    this.spawnParticles(hit.point, phys.particleColor, phys.particleCount);
+    this.knifeRecoil = phys.recoil;
+    if (phys.bladeStain !== null) {
+      this.knifeBladeMat.color.setHex(phys.bladeStain);
+      this.knifeStainTimer = 1.6;
+    } else {
+      this.knifeBladeMat.color.setHex(0xe2e6eb);
+      this.knifeStainTimer = 0;
+    }
   }
 
   selectSlot(slot) {
@@ -1104,49 +1190,35 @@ export class CoreScene {
     }
   }
 
-  applyHeadTrackedProjection() {
-    const forward = new THREE.Vector3().subVectors(this.baseTarget, this.baseCamPos).normalize();
-    const worldUp = new THREE.Vector3(0, 1, 0);
-    const right = new THREE.Vector3().crossVectors(forward, worldUp).normalize();
-    const up = new THREE.Vector3().crossVectors(right, forward).normalize();
+  applyKeyboardPan(dt) {
+    if (!this.keysDown.size) return;
+    let dx = 0, dz = 0;
+    if (this.keysDown.has('KeyA') || this.keysDown.has('ArrowLeft')) dx -= 1;
+    if (this.keysDown.has('KeyD') || this.keysDown.has('ArrowRight')) dx += 1;
+    if (this.keysDown.has('KeyW') || this.keysDown.has('ArrowUp')) dz -= 1;
+    if (this.keysDown.has('KeyS') || this.keysDown.has('ArrowDown')) dz += 1;
+    if (!dx && !dz) return;
 
-    const baseDist = this.baseCamPos.distanceTo(this.baseTarget);
-    const eyeOffset = new THREE.Vector3()
-      .addScaledVector(right, this.headPose.x * baseDist * 0.65)
-      .addScaledVector(up, this.headPose.y * baseDist * 0.55)
-      .addScaledVector(forward, -this.headPose.z * baseDist * 0.72);
-
-    const eyePos = this.baseCamPos.clone().add(eyeOffset);
-    this.camera.position.copy(eyePos);
-
-    const lookPoint = eyePos.clone().add(forward);
-    this.camera.up.copy(up);
-    this.camera.lookAt(lookPoint);
-
-    const toScreen = new THREE.Vector3().subVectors(this.baseTarget, eyePos);
-    const d = Math.max(0.12, toScreen.dot(forward));
-    const sx = toScreen.dot(right);
-    const sy = toScreen.dot(up);
-
-    const halfH = Math.tan(THREE.MathUtils.degToRad(this.camera.fov * 0.5)) * baseDist;
-    const halfW = halfH * this.camera.aspect;
-
-    const near = 0.03;
-    const far = 25.0;
-    const scale = near / d;
-
-    const left = (sx - halfW) * scale;
-    const rightP = (sx + halfW) * scale;
-    const top = (sy + halfH) * scale;
-    const bottom = (sy - halfH) * scale;
-
-    this.camera.projectionMatrix.makePerspective(left, rightP, top, bottom, near, far);
-    this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
+    const dist = this.camera.position.distanceTo(this.controls.target);
+    const speed = Math.max(0.28, dist * 0.75) * dt;
+    const shift = new THREE.Vector3(dx * speed, 0, dz * speed);
+    this.camera.position.add(shift);
+    this.controls.target.add(shift);
   }
 
   animate = () => {
     this.rafId = requestAnimationFrame(this.animate);
     const dt = Math.min(0.05, this.clock.getDelta());
+
+    this.applyKeyboardPan(dt);
+
+    if (this.knifeRecoil > 0.0005) {
+      this.knifeRecoil = Math.max(0, this.knifeRecoil - dt * 0.08);
+    }
+    if (this.knifeStainTimer > 0) {
+      this.knifeStainTimer -= dt;
+      if (this.knifeStainTimer <= 0) this.knifeBladeMat.color.setHex(0xe2e6eb);
+    }
 
     this.slots.forEach(s => {
       if (s.coreRollGroup) {
@@ -1176,12 +1248,7 @@ export class CoreScene {
       }
     }
 
-    if (this.headTrackActive) {
-      this.applyHeadTrackedProjection();
-    } else {
-      this.controls.update();
-    }
-
+    this.controls.update();
     this.renderer.render(this.scene, this.camera);
   };
 }

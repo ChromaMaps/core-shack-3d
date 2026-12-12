@@ -5,11 +5,9 @@ import {
   loadHoleDataset,
   getFaciesList,
   getFaciesMeta,
-  runFieldKnifeTest,
   draftDescription
 } from './sim/coreRuns.js';
 import { CoreScene } from './sim/CoreScene.js';
-import { HeadTracker } from './sim/HeadTracker.js';
 import { soundEngine } from './sim/soundEngine.js';
 import {
   parseMiniplotFile,
@@ -24,31 +22,32 @@ import { evaluateSession, renderDebriefCanvas, exportLogCsv } from './ui/scoring
 const $ = (sel) => document.querySelector(sel);
 const TUBES_PER_SET = 3;
 
+const QUICK_CHIPS_SUNCOR = ['TCS', 'TCTF', 'TFS', 'TFM', 'TCB', 'FCF', 'FCPBS', 'FCPBM', 'FP', 'PM', 'SMS', 'COAL', 'ARG', 'MIC', 'NR'];
+const QUICK_CHIPS_SYNCRUDE = ['11', '7', '10', '12', '21', '41', '1', '63', '26', '95', '96', 'NR'];
+
 const state = {
   holes: getAvailableHoles(),
-  customHoles: new Map(), // id -> { curves, truth, scheme, zStart, fullStart, fullEnd, trueShift }
+  customHoles: new Map(),
   dataset: null,
   setIndex: 0,
   activeTubeIndex: 0,
   tool: 'cut',
-  trainingMode: 'blind', // 'blind' | 'guided'
   intervals: [],
   selectedInterval: 0,
   hoverDepth: null,
-  headTrackOn: false
+  clipboardOpen: false,
+  pendingRange: null // { top, base }
 };
 
 let coreScene = null;
-let headTracker = null;
 let toastTimer = 0;
-let pokeTimer = 0;
 
 function toast(msg, bad = false) {
   const el = $('#toast');
   el.textContent = msg;
   el.className = 'show' + (bad ? ' bad' : '');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { el.className = ''; }, 4000);
+  toastTimer = setTimeout(() => { el.className = ''; }, 3800);
 }
 
 function totalSets() {
@@ -69,14 +68,92 @@ function activeTube() {
 
 function redrawGeophysics() {
   if (!state.dataset) return;
-  renderGeophysicsStrip(
-    $('#geophysCanvas'),
-    state.dataset,
-    visibleTubes(),
-    activeTube(),
-    state.hoverDepth,
-    state.intervals
-  );
+  const vis = visibleTubes();
+  const act = activeTube();
+  if ($('#pane-geophys').classList.contains('active')) {
+    renderGeophysicsStrip($('#geophysCanvas'), state.dataset, vis, act, state.hoverDepth, state.intervals);
+  }
+  if (state.clipboardOpen && vis.length) {
+    $('#clipRange').textContent = `${vis[0].top.toFixed(2)} - ${vis[vis.length - 1].base.toFixed(2)} m`;
+    renderGeophysicsStrip($('#clipGeophysCanvas'), state.dataset, vis, act, state.hoverDepth, state.intervals);
+  }
+}
+
+function setClipboardOpen(open) {
+  state.clipboardOpen = open;
+  $('#geophysClipboard').style.display = open ? 'flex' : 'none';
+  $('#btnPullGeophys').classList.toggle('active-btn', open);
+  $('#btnDockGeophys').classList.toggle('active', open);
+  if (open) redrawGeophysics();
+}
+
+/**
+ * Cleanly writes a logged interval [top, base] into state.intervals,
+ * trimming/splitting any overlapping intervals so depths stay contiguous and non-overlapping.
+ */
+function applyRangeInterval(top, base, code, qual = '', bitumen = '') {
+  const d0 = +Math.min(top, base).toFixed(2);
+  const d1 = +Math.max(top, base).toFixed(2);
+  if (d1 - d0 < 0.04) return;
+
+  const next = [];
+  for (const iv of state.intervals) {
+    if (iv.base <= d0 + 0.001 || iv.top >= d1 - 0.001) {
+      next.push(iv);
+    } else {
+      if (iv.top < d0 - 0.01) next.push({ ...iv, base: d0 });
+      if (iv.base > d1 + 0.01) next.push({ ...iv, top: d1 });
+    }
+  }
+  const newIv = { top: d0, base: d1, code, qual, bitumen, desc: '' };
+  if (code && code !== 'UNLOGGED') {
+    newIv.desc = draftDescription(newIv, state.dataset.scheme);
+  }
+  next.push(newIv);
+  next.sort((a, b) => a.top - b.top);
+
+  // Merge adjacent identical unlogged segments
+  const clean = [];
+  for (const iv of next) {
+    const prev = clean[clean.length - 1];
+    if (prev && prev.code === 'UNLOGGED' && iv.code === 'UNLOGGED' && Math.abs(prev.base - iv.top) < 0.02) {
+      prev.base = iv.base;
+    } else {
+      clean.push(iv);
+    }
+  }
+
+  state.intervals = clean;
+  state.selectedInterval = state.intervals.findIndex(iv => Math.abs(iv.top - d0) < 0.01 && Math.abs(iv.base - d1) < 0.01);
+  if (state.selectedInterval < 0) state.selectedInterval = 0;
+
+  closeQuickLog();
+  renderIntervalList();
+  renderEditor();
+  updateTubeBar();
+  coreScene.renderContacts(state.intervals, state.selectedInterval);
+  redrawGeophysics();
+}
+
+function openQuickLog(top, base) {
+  state.pendingRange = { top, base };
+  $('#qlTop').value = top.toFixed(2);
+  $('#qlBase').value = base.toFixed(2);
+  $('#qlThk').textContent = `${(base - top).toFixed(2)} m`;
+  $('#qlQual').value = '';
+
+  // Pre-fill dropdown with existing facies if the range falls inside an already-logged interval
+  const mid = (top + base) / 2;
+  const existing = state.intervals.find(iv => mid >= iv.top && mid <= iv.base);
+  $('#qlFacies').value = existing && existing.code !== 'UNLOGGED' ? existing.code : 'TCS';
+
+  $('#quickLogPop').style.display = 'block';
+}
+
+function closeQuickLog() {
+  state.pendingRange = null;
+  $('#quickLogPop').style.display = 'none';
+  if (coreScene) coreScene.clearRangeBracket();
 }
 
 function initScene() {
@@ -84,15 +161,13 @@ function initScene() {
     onHoverDepth: (depth) => {
       state.hoverDepth = depth;
       updateHudReadout();
-      if ($('#pane-geophys').classList.contains('active')) {
-        redrawGeophysics();
-      }
+      redrawGeophysics();
     },
     onActiveTubeChanged: (tubeIdx) => {
       state.activeTubeIndex = tubeIdx;
       updateTubeBar();
       updateHudReadout();
-      if ($('#pane-geophys').classList.contains('active')) redrawGeophysics();
+      redrawGeophysics();
     },
     onTubeChanged: (tubeIdx) => {
       if (tubeIdx !== undefined) state.activeTubeIndex = tubeIdx;
@@ -101,36 +176,46 @@ function initScene() {
       const t = activeTube();
       if (t && !t.lidRemoved && t.cutLeft >= 0.85 && t.cutRight >= 0.85 && !t._notifiedCut) {
         t._notifiedCut = true;
-        toast(`Tube ${t.index + 1} seams sliced! Click "Peel Lid" (or click the PVC lid) to open it.`);
+        toast(`Tube ${t.index + 1} seams cut. Click Peel Lid to open.`);
       }
     },
-    onPokeDepth: (depth) => {
-      const res = runFieldKnifeTest(state.dataset, depth);
-      soundEngine.playPoke(res.sound);
-      const card = $('#pokeCard');
-      card.innerHTML = `<div class="pk-head"><span>🔪 ${res.title}</span><span class="mono">${depth.toFixed(2)} m</span></div><div class="pk-body">${res.detail}</div>`;
-      card.style.display = 'block';
-      clearTimeout(pokeTimer);
-      pokeTimer = setTimeout(() => { card.style.display = 'none'; }, 5500);
+    onRangePreview: (d0, d1) => {
+      $('#hudDepth').textContent = `Range: ${d0.toFixed(2)} - ${d1.toFixed(2)} m (${(d1 - d0).toFixed(2)} m)`;
     },
-    onAddContact: (depth) => {
-      splitIntervalAt(depth);
+    onRangeSelected: (top, base) => {
+      openQuickLog(top, base);
+    },
+    onSelectInterval: (idx) => {
+      selectIntervalByIndex(idx);
+    },
+    onClickDepthInRange: (depth) => {
+      const idx = state.intervals.findIndex(iv => depth >= iv.top - 0.01 && depth <= iv.base + 0.01);
+      if (idx >= 0) selectIntervalByIndex(idx);
     },
     onToast: (msg, bad) => toast(msg, bad)
   });
 }
 
-function initHeadTracker() {
-  headTracker = new HeadTracker({
-    videoEl: $('#htVideo'),
-    overlayCanvas: $('#htOverlay'),
-    onPose: (pose) => {
-      if (coreScene) coreScene.updateHeadPose(pose);
-    },
-    onStatus: (msg) => {
-      $('#htNote').textContent = msg;
+function selectIntervalByIndex(idx) {
+  const iv = state.intervals[idx];
+  if (!iv) return;
+  state.selectedInterval = idx;
+  const mid = (iv.top + iv.base) / 2;
+  const ti = state.dataset.tubes.findIndex(tb => mid >= tb.top - 0.01 && mid <= tb.base + 0.01);
+  if (ti >= 0) {
+    const targetSet = Math.floor(ti / TUBES_PER_SET);
+    if (targetSet !== state.setIndex) {
+      switchSet(targetSet, ti);
+      return;
     }
-  });
+    state.activeTubeIndex = ti;
+    coreScene.setActiveTube(ti);
+    updateTubeBar();
+  }
+  renderIntervalList();
+  renderEditor();
+  coreScene.renderContacts(state.intervals, state.selectedInterval);
+  redrawGeophysics();
 }
 
 function rebuildHoleDropdown(selectedId = null) {
@@ -145,54 +230,62 @@ function rebuildHoleDropdown(selectedId = null) {
   if (selectedId) holeSel.value = selectedId;
 }
 
-function loadSession(holeId, scope) {
+function rebuildSetJumpDropdown() {
+  const sel = $('#setJump');
+  sel.innerHTML = '';
+  const nSets = totalSets();
+  for (let s = 0; s < nSets; s++) {
+    const chunk = state.dataset.tubes.slice(s * TUBES_PER_SET, (s + 1) * TUBES_PER_SET);
+    if (!chunk.length) continue;
+    const first = chunk[0], last = chunk[chunk.length - 1];
+    const o = document.createElement('option');
+    o.value = String(s);
+    o.textContent = `Set ${s + 1}/${nSets}: ${first.top.toFixed(1)}-${last.base.toFixed(1)} m (T${first.index + 1}-T${last.index + 1})`;
+    sel.appendChild(o);
+  }
+  sel.value = String(state.setIndex);
+}
+
+function loadSession(holeId) {
   const info = state.holes.find(h => h.id === holeId) || state.holes[0];
   const customStore = info.isCustom ? state.customHoles.get(info.id) : null;
-  state.dataset = loadHoleDataset(info, scope, customStore);
-  state.setIndex = 0;
-  state.activeTubeIndex = 0;
+  state.dataset = loadHoleDataset(info, customStore);
+  closeQuickLog();
 
-  // Initialize one unlogged interval per tube across the session
-  state.intervals = state.dataset.tubes.map(t => ({
-    top: t.top,
-    base: t.base,
+  // Start with a single clean unlogged span across the whole hole so "here-to-here" drags carve out exact intervals effortlessly!
+  state.intervals = [{
+    top: state.dataset.zStart,
+    base: state.dataset.zEnd,
     code: 'UNLOGGED',
     qual: '',
     bitumen: '',
     desc: ''
-  }));
+  }];
   state.selectedInterval = 0;
 
-  // Sync depth shift controls
-  $('#chkShiftSim').checked = !!state.dataset.shiftSimEnabled;
-  $('#shiftSlider').value = '0';
-  updateShiftReadout();
-
-  populateFaciesSelect();
+  // Sync depth shift controls (both sidebar and clipboard)
+  syncShiftControls();
+  populateFaciesControls();
   renderFaciesChart();
-  switchSet(0);
+  rebuildSetJumpDropdown();
+  switchSet(state.dataset.initialSetIndex || 0);
   setTool('cut');
-  updateTrainingModeUI();
-  toast(`${info.id} loaded · ${state.dataset.tubes.length} tubes (${totalSets()} sets of 3)`);
+  toast(`${info.id}: ${state.dataset.tubes.length} tubes (${state.dataset.zStart.toFixed(1)} - ${state.dataset.zEnd.toFixed(1)} m)`);
 }
 
-function switchSet(setIdx) {
+function switchSet(setIdx, forceActiveTube = null) {
   if (!state.dataset) return;
   const maxSet = totalSets() - 1;
   state.setIndex = Math.max(0, Math.min(maxSet, setIdx));
   state.hoverDepth = null;
+  closeQuickLog();
+
   const vis = visibleTubes();
-  state.activeTubeIndex = vis[0] ? vis[0].index : 0;
+  state.activeTubeIndex = forceActiveTube !== null ? forceActiveTube : (vis[0] ? vis[0].index : 0);
 
   coreScene.loadTubeSet(state.dataset, vis, state.activeTubeIndex);
   coreScene.renderContacts(state.intervals, state.selectedInterval);
-
-  // Select first interval overlapping this 3-tube rack
-  if (vis.length) {
-    const rTop = vis[0].top, rBase = vis[vis.length - 1].base;
-    const ivIdx = state.intervals.findIndex(iv => iv.base > rTop + 0.01 && iv.top < rBase - 0.01);
-    if (ivIdx >= 0) state.selectedInterval = ivIdx;
-  }
+  $('#setJump').value = String(state.setIndex);
 
   updateTubeBar();
   renderIntervalList();
@@ -203,6 +296,7 @@ function switchSet(setIdx) {
 
 function setTool(tool) {
   state.tool = tool;
+  if (tool !== 'range') closeQuickLog();
   coreScene.setTool(tool);
   document.querySelectorAll('#toolDock .tool-btn[data-tool]').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tool === tool);
@@ -215,11 +309,10 @@ function updateTubeBar() {
   if (!vis.length) return;
   const nSets = totalSets();
   const first = vis[0], last = vis[vis.length - 1];
-  $('#tubeTitle').textContent = `Set ${state.setIndex + 1} / ${nSets} · Tubes ${first.index + 1}–${last.index + 1} (${first.top.toFixed(2)} – ${last.base.toFixed(2)} m)`;
+  $('#tubeTitle').textContent = `Set ${state.setIndex + 1} / ${nSets} · T${first.index + 1}-T${last.index + 1} (${first.top.toFixed(2)} - ${last.base.toFixed(2)} m)`;
   $('#prevSet').disabled = state.setIndex === 0;
   $('#nextSet').disabled = state.setIndex >= nSets - 1;
 
-  // Render clickable per-tube status pills for the 3 tubes on the bench
   const slotsBox = $('#tubeSlots');
   slotsBox.innerHTML = '';
   vis.forEach(t => {
@@ -230,7 +323,6 @@ function updateTubeBar() {
     const pill = document.createElement('span');
     pill.className = 'pill' + (donePrep ? ' done' : '') + (isAct ? ' active-slot' : '');
     pill.textContent = `T${t.index + 1} (${t.top.toFixed(1)}m): ${t.lidRemoved ? `Slab ${scrPct}%` : `Cut ${cutPct}%`}`;
-    pill.title = `Select Tube ${t.index + 1} (${t.top.toFixed(2)}–${t.base.toFixed(2)} m)`;
     pill.addEventListener('click', () => {
       state.activeTubeIndex = t.index;
       coreScene.setActiveTube(t.index);
@@ -241,7 +333,6 @@ function updateTubeBar() {
     slotsBox.appendChild(pill);
   });
 
-  // Enable Peel Lid if active tube (or any tube on bench) is ready
   const readySlot = vis.find(t => !t.lidRemoved && t.cutLeft >= 0.85 && t.cutRight >= 0.85);
   const peelBtn = $('#btnPeelLid');
   peelBtn.disabled = !readySlot;
@@ -252,61 +343,39 @@ function updateHudReadout() {
   const t = activeTube();
   $('#hudDepth').textContent = state.hoverDepth !== null
     ? `Depth: ${state.hoverDepth.toFixed(2)} m`
-    : 'Depth: — m';
+    : 'Depth: -- m';
 
   let hint = '';
   if (!t) return;
-  if (state.tool === 'cut') {
-    if (t.lidRemoved) hint = `Tube ${t.index + 1} open! Switch to Scrape 2/3 (3) to slice off the top 1/3 mud crust · Wheel zooms anytime.`;
-    else if (t.cutLeft >= 0.85 && t.cutRight >= 0.85) hint = `Tube ${t.index + 1} seams cut! Click "Peel Lid" (P) or click the PVC top shell.`;
-    else hint = `Drag along BOTH red PVC seams (Front ${Math.round(t.cutLeft * 100)}% · Back ${Math.round(t.cutRight * 100)}%) · Wheel zooms.`;
+  if (state.tool === 'pan') {
+    hint = 'Left-drag to pan across the 3-tube bench · Wheel zooms.';
+  } else if (state.tool === 'orbit') {
+    hint = 'Left-drag to orbit camera · Wheel zooms · Space+drag pans.';
+  } else if (state.tool === 'cut') {
+    if (t.lidRemoved) hint = `Tube ${t.index + 1} open. Select Scrape 2/3 to carve the top crust · Space+drag or WASD pans.`;
+    else if (t.cutLeft >= 0.85 && t.cutRight >= 0.85) hint = `Tube ${t.index + 1} seams cut. Click Peel Lid (or click the PVC shell).`;
+    else hint = `Drag along both red seams (Front ${Math.round(t.cutLeft * 100)}% · Back ${Math.round(t.cutRight * 100)}%) · Space+drag / WASD pans.`;
   } else if (state.tool === 'scrape') {
-    hint = 'Drag along an open tube to carve the top 1/3 off into a flat 2/3 geological slab face · Wheel zooms anytime.';
+    hint = 'Drag along an open core to carve off the top 1/3 crust · Space+drag or WASD pans.';
   } else if (state.tool === 'poke') {
-    hint = 'Click anywhere on a scraped core to test hardness, plasticity, bitumen tack, or HCl fizz.';
-  } else if (state.tool === 'contact') {
-    hint = 'Click any of the 3 tubes on the bench to drop a contact pin and split the logged interval.';
-  } else {
-    hint = state.headTrackOn
-      ? 'Head tracking ON — lean in to inspect grains, shift left/right for parallax, wheel zooms.'
-      : 'Left-drag orbits · Right-drag pans · Scroll wheel zooms in/out across all 3 tubes.';
+    hint = 'Click anywhere on the core to strike with the knife and listen to hardness/feel.';
+  } else if (state.tool === 'range') {
+    hint = 'Click and drag from depth A to depth B directly on any tube to log that interval.';
   }
   $('#hudHint').textContent = hint;
 }
 
-function updateShiftReadout() {
+function syncShiftControls() {
   if (!state.dataset) return;
   const v = state.dataset.userShift || 0;
-  $('#shiftVal').textContent = `${v >= 0 ? '+' : ''}${v.toFixed(2)} m`;
+  const txt = `${v >= 0 ? '+' : ''}${v.toFixed(2)} m`;
+  const on = !!state.dataset.shiftSimEnabled;
+  $('#chkShiftSim').checked = on;
+  $('#chkClipShift').checked = on;
   $('#shiftSlider').value = String(v);
-}
-
-function splitIntervalAt(depth) {
-  const d = +depth.toFixed(2);
-  const idx = state.intervals.findIndex(iv => d > iv.top + 0.04 && d < iv.base - 0.04);
-  if (idx < 0) {
-    toast('Click inside an interval (at least 5 cm from an existing contact) to split.', true);
-    return;
-  }
-  const orig = state.intervals[idx];
-  const upper = { ...orig, base: d };
-  const lower = {
-    top: d,
-    base: orig.base,
-    code: 'UNLOGGED',
-    qual: '',
-    bitumen: '',
-    desc: ''
-  };
-  state.intervals.splice(idx, 1, upper, lower);
-  state.selectedInterval = idx + 1;
-
-  renderIntervalList();
-  renderEditor();
-  updateTubeBar();
-  coreScene.renderContacts(state.intervals, state.selectedInterval);
-  redrawGeophysics();
-  toast(`Added contact at ${d.toFixed(2)} m`);
+  $('#clipShiftSlider').value = String(v);
+  $('#shiftVal').textContent = txt;
+  $('#clipShiftVal').textContent = txt;
 }
 
 function mergeSelectedInterval() {
@@ -328,33 +397,57 @@ function mergeSelectedInterval() {
   redrawGeophysics();
 }
 
-function populateFaciesSelect() {
-  const sel = $('#edFacies');
-  sel.innerHTML = '';
-  const unOpt = document.createElement('option');
-  unOpt.value = 'UNLOGGED';
-  unOpt.textContent = '— Select Facies —';
-  sel.appendChild(unOpt);
-
+function populateFaciesControls() {
   const list = getFaciesList(state.dataset.scheme);
-  ZONES.forEach(z => {
-    const items = list.filter(f => f.z === z.key);
-    if (!items.length) return;
-    const og = document.createElement('optgroup');
-    og.label = z.name;
-    items.forEach(f => {
-      const o = document.createElement('option');
-      o.value = f.c;
-      o.textContent = `${f.s} — ${f.n}`;
-      og.appendChild(o);
+  const fillSelect = (sel, includeUnlogged) => {
+    sel.innerHTML = '';
+    if (includeUnlogged) {
+      const u = document.createElement('option');
+      u.value = 'UNLOGGED';
+      u.textContent = '-- Select Facies --';
+      sel.appendChild(u);
+    }
+    ZONES.forEach(z => {
+      const items = list.filter(f => f.z === z.key);
+      if (!items.length) return;
+      const og = document.createElement('optgroup');
+      og.label = z.name;
+      items.forEach(f => {
+        const o = document.createElement('option');
+        o.value = f.c;
+        o.textContent = `${f.s} - ${f.n}`;
+        og.appendChild(o);
+      });
+      sel.appendChild(og);
     });
-    sel.appendChild(og);
-  });
+    const nr = document.createElement('option');
+    nr.value = 'NR';
+    nr.textContent = 'NR - No Recovery';
+    sel.appendChild(nr);
+  };
 
-  const nrOpt = document.createElement('option');
-  nrOpt.value = 'NR';
-  nrOpt.textContent = 'NR — No Recovery';
-  sel.appendChild(nrOpt);
+  fillSelect($('#edFacies'), true);
+  fillSelect($('#qlFacies'), false);
+
+  // Build 1-click quick-pick chips for the Here-to-Here popover
+  const chipsBox = $('#qlChips');
+  chipsBox.innerHTML = '';
+  const codes = state.dataset.scheme === 'syncrude' ? QUICK_CHIPS_SYNCRUDE : QUICK_CHIPS_SUNCOR;
+  codes.forEach(c => {
+    const meta = getFaciesMeta(c, state.dataset.scheme);
+    const btn = document.createElement('button');
+    btn.className = 'fchip';
+    btn.title = meta.n;
+    btn.innerHTML = `<span class="sw" style="background:${meta.col}"></span><span>${meta.s}</span>`;
+    btn.addEventListener('click', () => {
+      const t = parseFloat($('#qlTop').value);
+      const b = parseFloat($('#qlBase').value);
+      if (isFinite(t) && isFinite(b) && b > t + 0.03) {
+        applyRangeInterval(t, b, c, $('#qlQual').value);
+      }
+    });
+    chipsBox.appendChild(btn);
+  });
 }
 
 function renderIntervalList() {
@@ -369,39 +462,18 @@ function renderIntervalList() {
     const onTable = iv.base > rTop + 0.01 && iv.top < rBase - 0.01;
     const row = document.createElement('div');
     row.className = 'irow' + (idx === state.selectedInterval ? ' on' : '');
-    if (!onTable) row.style.opacity = '0.55';
+    if (!onTable) row.style.opacity = '0.56';
 
     const label = iv.code === 'UNLOGGED' ? 'Unlogged' : `${meta.s}${iv.qual || ''} · ${meta.n}`;
     row.innerHTML = `
       <span class="sw" style="background:${meta.col}"></span>
-      <span class="d">${iv.top.toFixed(2)}–${iv.base.toFixed(2)}</span>
+      <span class="d">${iv.top.toFixed(2)}-${iv.base.toFixed(2)}</span>
       <div>
         <div class="t">${label}</div>
-        <div class="s">${iv.desc ? iv.desc.split('\n')[0] : (onTable ? 'On table now' : 'Other tube set')}</div>
+        <div class="s">${iv.desc ? iv.desc.split('\n')[0] : (onTable ? 'Visible on bench' : 'Other tube set')}</div>
       </div>
     `;
-    row.addEventListener('click', () => {
-      state.selectedInterval = idx;
-      const mid = (iv.top + iv.base) / 2;
-      const ti = state.dataset.tubes.findIndex(tb => mid >= tb.top - 0.01 && mid <= tb.base + 0.01);
-      if (ti >= 0) {
-        const targetSet = Math.floor(ti / TUBES_PER_SET);
-        if (targetSet !== state.setIndex) {
-          switchSet(targetSet);
-          state.activeTubeIndex = ti;
-          coreScene.setActiveTube(ti);
-          updateTubeBar();
-          return;
-        }
-        state.activeTubeIndex = ti;
-        coreScene.setActiveTube(ti);
-        updateTubeBar();
-      }
-      renderIntervalList();
-      renderEditor();
-      coreScene.renderContacts(state.intervals, state.selectedInterval);
-      redrawGeophysics();
-    });
+    row.addEventListener('click', () => selectIntervalByIndex(idx));
     listEl.appendChild(row);
   });
 }
@@ -414,8 +486,8 @@ function renderEditor() {
 
   const meta = getFaciesMeta(iv.code, state.dataset.scheme);
   $('#edSwatch').style.background = meta.col;
-  $('#edTitle').textContent = iv.code === 'UNLOGGED' ? 'Assign Facies' : `${meta.s}${iv.qual || ''} — ${meta.n}`;
-  $('#edRange').textContent = `${iv.top.toFixed(2)} – ${iv.base.toFixed(2)} m (${(iv.base - iv.top).toFixed(2)} m)`;
+  $('#edTitle').textContent = iv.code === 'UNLOGGED' ? 'Edit Interval' : `${meta.s}${iv.qual || ''} - ${meta.n}`;
+  $('#edRange').textContent = `${iv.top.toFixed(2)} - ${iv.base.toFixed(2)} m (${(iv.base - iv.top).toFixed(2)} m)`;
   $('#edTop').value = iv.top.toFixed(2);
   $('#edBase').value = iv.base.toFixed(2);
   $('#edFacies').value = iv.code || 'UNLOGGED';
@@ -456,7 +528,7 @@ function renderFaciesChart(filter = '') {
       r.innerHTML = `
         <span class="sw" style="background:${f.col}"></span>
         <div>
-          <div><b>${f.s}</b> — ${f.n}</div>
+          <div><b>${f.s}</b> - ${f.n}</div>
           <div class="muted small">${f.l || ''}</div>
         </div>
       `;
@@ -470,20 +542,11 @@ function renderFaciesChart(filter = '') {
         updateTubeBar();
         coreScene.renderContacts(state.intervals, state.selectedInterval);
         redrawGeophysics();
-        toast(`Assigned ${f.s} (${f.n}) to ${iv.top.toFixed(2)}–${iv.base.toFixed(2)} m`);
+        toast(`Assigned ${f.s} (${f.n}) to ${iv.top.toFixed(2)}-${iv.base.toFixed(2)} m`);
       });
       box.appendChild(r);
     });
   });
-}
-
-function updateTrainingModeUI() {
-  const blind = state.trainingMode === 'blind';
-  $('#blindVeil').style.display = blind ? 'flex' : 'none';
-  document.querySelectorAll('#modeSeg span').forEach(s => {
-    s.classList.toggle('on', s.dataset.mode === state.trainingMode);
-  });
-  if (!blind) redrawGeophysics();
 }
 
 async function handleImportedFiles(fileList) {
@@ -497,14 +560,14 @@ async function handleImportedFiles(fileList) {
   for (const f of files) {
     try {
       if (/\.(xlsm|xlsx|xls|csv)$/i.test(f.name)) {
-        toast(`Reading core spreadsheet ${f.name}…`);
+        toast(`Reading core file ${f.name}...`);
         loadedCore = await parseCoreWorkbook(f);
         holeName = holeName || loadedCore.name;
       } else if (/\.(pdf|png|jpe?g)$/i.test(f.name)) {
         loadedCurves = await parseMiniplotFile(f, (msg) => toast(msg));
         holeName = loadedCurves.name;
       } else if (/\.las$/i.test(f.name)) {
-        toast(`Reading LAS file ${f.name}…`);
+        toast(`Reading LAS file ${f.name}...`);
         loadedCurves = parseLasText(await f.text(), f.name);
         holeName = loadedCurves.name;
       }
@@ -515,62 +578,51 @@ async function handleImportedFiles(fileList) {
 
   if (!loadedCurves && !loadedCore) return;
 
-  // Pair uploaded curves + core, or synthesize the missing side automatically!
   const truth = loadedCore ? loadedCore.truth : autoPickFromCurves(loadedCurves.curves);
   const curves = loadedCurves ? loadedCurves.curves : synthesizeCurvesFromCore(truth);
-  const fullStart = Math.floor((loadedCore ? loadedCore.zMin : loadedCurves.zMin) * 2) / 2;
-  const fullEnd = Math.ceil((loadedCore ? loadedCore.zMax : loadedCurves.zMax) * 2) / 2;
+  const fullStart = +(Math.floor((loadedCore ? loadedCore.zMin : loadedCurves.zMin) * 2) / 2).toFixed(2);
+  const fullEnd = +(Math.ceil((loadedCore ? loadedCore.zMax : loadedCurves.zMax) * 2) / 2).toFixed(2);
   const id = holeName || `Imported_${Date.now().toString().slice(-4)}`;
 
-  // Assign a realistic depth-shift challenge for imported real holes too
   const simShift = loadedCurves && loadedCore ? 0.35 : 0.45;
-  const customStore = {
+  state.customHoles.set(id, {
     curves,
     truth,
     scheme: 'suncor',
-    zStart: fullStart,
     fullStart,
     fullEnd,
     trueShift: simShift
-  };
-  state.customHoles.set(id, customStore);
+  });
 
   const existingIdx = state.holes.findIndex(h => h.id === id);
   const holeInfo = {
     id,
     scheme: 'suncor',
     isCustom: true,
-    label: `📂 ${id} (Imported)`,
+    label: `${id} (Loaded)`,
     minZ: fullStart,
     maxZ: fullEnd,
-    trainingWindow: {
-      start: fullStart,
-      end: Math.min(fullEnd, fullStart + 9.0),
-      simShift,
-      note: loadedCore && loadedCurves
-        ? 'Imported miniplot/LAS + core Excel log'
-        : loadedCore
-          ? 'Imported Excel core log (with synthesized geophysics)'
-          : 'Imported miniplot/LAS (auto-generated core beds)'
-    }
+    focusZ: fullStart,
+    simShift
   };
   if (existingIdx >= 0) state.holes[existingIdx] = holeInfo;
   else state.holes.unshift(holeInfo);
 
   rebuildHoleDropdown(id);
-  loadSession(id, $('#scopeSelect').value);
-  toast(`Loaded ${id} (${truth.length} intervals, ${(fullEnd - fullStart).toFixed(1)} m)`);
+  loadSession(id);
+  // When user opens a miniplot, pull up the geophysics clipboard right away so they can review it!
+  if (loadedCurves) setClipboardOpen(true);
 }
 
 function openDebrief() {
   const res = evaluateSession(state.dataset, state.intervals);
-  $('#debriefSub').textContent = `${state.dataset.hole.id} · ${state.dataset.zStart.toFixed(2)} – ${state.dataset.zEnd.toFixed(2)} m · ${state.trainingMode === 'blind' ? 'Blind Training' : 'Guided'} · Shift ${res.userShift >= 0 ? '+' : ''}${res.userShift.toFixed(2)}m (True ${res.trueShift >= 0 ? '+' : ''}${res.trueShift.toFixed(2)}m)`;
+  $('#debriefSub').textContent = `${state.dataset.hole.id} · ${state.dataset.zStart.toFixed(2)} - ${state.dataset.zEnd.toFixed(2)} m · Shift ${res.userShift >= 0 ? '+' : ''}${res.userShift.toFixed(2)}m (Reference ${res.trueShift >= 0 ? '+' : ''}${res.trueShift.toFixed(2)}m)`;
 
   $('#scoreGrid').innerHTML = `
     <div class="sc-card"><b>${Math.round(res.exactPct * 100)}%</b><span>Exact Facies Match</span></div>
     <div class="sc-card"><b>${Math.round(res.groupPct * 100)}%</b><span>Clay / Lithology Group</span></div>
-    <div class="sc-card"><b>${res.avgContactErrCm !== null ? '±' + res.avgContactErrCm + ' cm' : '—'}</b><span>Contact Accuracy</span></div>
-    <div class="sc-card"><b>±${res.shiftErrCm} cm</b><span>Depth Shift Error</span></div>
+    <div class="sc-card"><b>${res.avgContactErrCm !== null ? '+/-' + res.avgContactErrCm + ' cm' : '--'}</b><span>Contact Accuracy</span></div>
+    <div class="sc-card"><b>+/-${res.shiftErrCm} cm</b><span>Depth Shift Error</span></div>
     <div class="sc-card"><b>${Math.round(res.prepPct * 100)}%</b><span>Cut &amp; 2/3 Slab Prep</span></div>
   `;
 
@@ -586,16 +638,16 @@ function openDebrief() {
     const badge = r.exact
       ? '<span class="badge ok">Exact Match</span>'
       : r.groupMatch
-        ? '<span class="badge ok">Clay Group Match</span>'
+        ? '<span class="badge ok">Group Match</span>'
         : '<span class="badge diff">Differs</span>';
     div.innerHTML = `
       <div class="db-top">
-        <span class="mono"><b>${r.top.toFixed(2)} – ${r.base.toFixed(2)} m</b></span>
+        <span class="mono"><b>${r.top.toFixed(2)} - ${r.base.toFixed(2)} m</b></span>
         ${badge}
       </div>
       <div class="small" style="margin-bottom:4px">
-        Your Pick: <b>${r.userMainCode === 'UNLOGGED' ? 'Unlogged' : uMeta.s}</b> &nbsp;·&nbsp;
-        Geologist Truth: <b>${tMeta.s}${r.truth.qual || ''}</b> (${tMeta.n})
+        Your Pick: <b>${r.userMainCode === 'UNLOGGED' ? 'Unlogged' : uMeta.s}</b> &nbsp;|&nbsp;
+        Reference: <b>${tMeta.s}${r.truth.qual || ''}</b> (${tMeta.n})
       </div>
       <div class="muted small" style="white-space:pre-wrap">${r.truth.desc || tMeta.l || ''}</div>
     `;
@@ -603,53 +655,19 @@ function openDebrief() {
   });
 
   $('#debriefTip').textContent = res.shiftErrCm > 10 && state.dataset.shiftSimEnabled
-    ? `Depth Shift tip: True core-to-log offset was ${res.trueShift >= 0 ? '+' : ''}${res.trueShift.toFixed(2)} m (you set ${res.userShift >= 0 ? '+' : ''}${res.userShift.toFixed(2)} m).`
-    : 'Wireline curves and actual core descriptions are unlocked above for review.';
+    ? `Depth shift: reference offset was ${res.trueShift >= 0 ? '+' : ''}${res.trueShift.toFixed(2)} m (your shift: ${res.userShift >= 0 ? '+' : ''}${res.userShift.toFixed(2)} m).`
+    : 'Compare your logged intervals and descriptions against the reference log above.';
 
   $('#debriefModal').style.display = 'flex';
-}
-
-async function toggleHeadTracking() {
-  const btn = $('#btnHeadTrack');
-  if (state.headTrackOn) {
-    headTracker.stop();
-    state.headTrackOn = false;
-    coreScene.setHeadTracking(false);
-    btn.classList.remove('active-ht');
-    $('#htLabel').textContent = 'Head Track';
-    $('#btnRecenter').style.display = 'none';
-    $('#htPanel').style.display = 'none';
-    updateHudReadout();
-    toast('Head tracking disabled — mouse orbit & zoom active.');
-    return;
-  }
-
-  try {
-    $('#htLabel').textContent = 'Starting…';
-    $('#htPanel').style.display = 'block';
-    await headTracker.start();
-    state.headTrackOn = true;
-    coreScene.setHeadTracking(true);
-    btn.classList.add('active-ht');
-    $('#htLabel').textContent = 'Head Track ON';
-    $('#btnRecenter').style.display = 'inline-flex';
-    updateHudReadout();
-    toast('Webcam head tracking active! Lean in or shift side-to-side.');
-  } catch (err) {
-    $('#htPanel').style.display = 'none';
-    $('#htLabel').textContent = 'Head Track';
-    toast(err.message || 'Could not start webcam head tracking.', true);
-  }
 }
 
 function wireUI() {
   rebuildHoleDropdown();
 
-  const holeSel = $('#holeSelect');
-  holeSel.addEventListener('change', () => loadSession(holeSel.value, $('#scopeSelect').value));
-  $('#scopeSelect').addEventListener('change', () => loadSession(holeSel.value, $('#scopeSelect').value));
+  $('#holeSelect').addEventListener('change', (e) => loadSession(e.target.value));
+  $('#setJump').addEventListener('change', (e) => switchSet(parseInt(e.target.value, 10)));
 
-  // File input & global drag-and-drop for PDF miniplots, LAS, and Excel core logs
+  // File input & global drag-and-drop
   $('#fileOpen').addEventListener('change', (e) => {
     if (e.target.files.length) handleImportedFiles(e.target.files);
     e.target.value = '';
@@ -674,56 +692,71 @@ function wireUI() {
     }
   });
 
-  // Training mode segment
-  document.querySelectorAll('#modeSeg span').forEach(s => {
-    s.addEventListener('click', () => {
-      state.trainingMode = s.dataset.mode;
-      updateTrainingModeUI();
-      toast(state.trainingMode === 'blind'
-        ? 'Blind Training Mode: geophysics hidden until Debrief.'
-        : 'Guided Mode: read GR / Density / Rt markers & align depth shift.');
-    });
-  });
-  $('#btnRevealGuided').addEventListener('click', () => {
-    state.trainingMode = 'guided';
-    updateTrainingModeUI();
-  });
+  // Pull-up Geophysics Clipboard
+  const toggleClip = () => setClipboardOpen(!state.clipboardOpen);
+  $('#btnPullGeophys').addEventListener('click', toggleClip);
+  $('#btnDockGeophys').addEventListener('click', toggleClip);
+  $('#btnCloseClip').addEventListener('click', () => setClipboardOpen(false));
 
-  // Depth Shift Simulator controls
+  // Depth Shift Controls (synced between sidebar & pull-up clipboard)
   const setUserShift = (val) => {
     if (!state.dataset) return;
     state.dataset.userShift = +Math.max(-1.5, Math.min(1.5, val)).toFixed(2);
-    updateShiftReadout();
+    syncShiftControls();
     redrawGeophysics();
   };
-  $('#chkShiftSim').addEventListener('change', (e) => {
+  const setShiftSim = (enabled) => {
     if (!state.dataset) return;
-    state.dataset.shiftSimEnabled = e.target.checked;
+    state.dataset.shiftSimEnabled = enabled;
+    syncShiftControls();
     redrawGeophysics();
-    toast(e.target.checked
-      ? 'Depth shift challenge enabled — use wireline markers to find the offset!'
-      : 'Depth shift offset disabled (true alignment shown).');
-  });
+  };
+  $('#chkShiftSim').addEventListener('change', (e) => setShiftSim(e.target.checked));
+  $('#chkClipShift').addEventListener('change', (e) => setShiftSim(e.target.checked));
   $('#shiftSlider').addEventListener('input', (e) => setUserShift(parseFloat(e.target.value)));
+  $('#clipShiftSlider').addEventListener('input', (e) => setUserShift(parseFloat(e.target.value)));
   $('#btnShiftDown').addEventListener('click', () => setUserShift((state.dataset?.userShift || 0) - 0.05));
   $('#btnShiftUp').addEventListener('click', () => setUserShift((state.dataset?.userShift || 0) + 0.05));
+  $('#clipShiftDown').addEventListener('click', () => setUserShift((state.dataset?.userShift || 0) - 0.05));
+  $('#clipShiftUp').addEventListener('click', () => setUserShift((state.dataset?.userShift || 0) + 0.05));
   $('#btnShiftZero').addEventListener('click', () => setUserShift(0));
 
-  // 3-tube set pagination & Quick Prep
+  // Quick-Log "Here to Here" Popover controls
+  const updQlThk = () => {
+    const t = parseFloat($('#qlTop').value), b = parseFloat($('#qlBase').value);
+    if (isFinite(t) && isFinite(b) && b > t) {
+      $('#qlThk').textContent = `${(b - t).toFixed(2)} m`;
+      const slot = coreScene.getActiveSlot();
+      if (slot) coreScene.showRangeBracket(slot, t, b);
+    }
+  };
+  $('#qlTop').addEventListener('input', updQlThk);
+  $('#qlBase').addEventListener('input', updQlThk);
+  $('#qlCancel').addEventListener('click', closeQuickLog);
+  $('#qlApply').addEventListener('click', () => {
+    const t = parseFloat($('#qlTop').value), b = parseFloat($('#qlBase').value);
+    if (!isFinite(t) || !isFinite(b) || b <= t + 0.03) {
+      toast('Base depth must be deeper than Top depth.', true);
+      return;
+    }
+    applyRangeInterval(t, b, $('#qlFacies').value, $('#qlQual').value);
+  });
+
+  // 3-tube pagination & Prep All 3
   $('#prevSet').addEventListener('click', () => switchSet(state.setIndex - 1));
   $('#nextSet').addEventListener('click', () => switchSet(state.setIndex + 1));
   $('#btnQuickPrep').addEventListener('click', () => {
     coreScene.quickPrepTube(true);
-    setTool('poke');
-    toast('All 3 tubes on the bench opened & 2/3 slab-scraped — ready to inspect and log!');
+    setTool('range');
+    toast('All 3 tubes opened and 2/3-slabbed. Drag along any tube with Log Range to log intervals.');
   });
 
-  // On-screen zoom buttons
+  // Zoom controls
   $('#btnZoomIn').addEventListener('click', () => coreScene.zoomBy(0.78));
   $('#btnZoomOut').addEventListener('click', () => coreScene.zoomBy(1.28));
   $('#btnFitTable').addEventListener('click', () => coreScene.fitTable());
 
-  // Tool dock
+  // Icon Toolbar
   document.querySelectorAll('#toolDock .tool-btn[data-tool]').forEach(btn => {
     btn.addEventListener('click', () => setTool(btn.dataset.tool));
   });
@@ -732,7 +765,6 @@ function wireUI() {
     if (ready) {
       coreScene.peelLid(ready);
       setTool('scrape');
-      toast(`Tube ${ready.tube.index + 1} PVC lid peeled! Drag with Scrape 2/3 (3) to slice off the top 1/3 crust.`);
     }
   });
   $('#btnRotateCore').addEventListener('click', () => coreScene.rollCore(Math.PI / 2));
@@ -743,13 +775,12 @@ function wireUI() {
       document.querySelectorAll('#sideTabs button').forEach(x => x.classList.remove('on'));
       document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
       b.classList.add('on');
-      const pane = $('#pane-' + b.dataset.tab);
-      pane.classList.add('active');
+      $('#pane-' + b.dataset.tab).classList.add('active');
       if (b.dataset.tab === 'geophys') redrawGeophysics();
     });
   });
 
-  // Editor bindings
+  // Sidebar Editor
   const applyEdit = () => {
     const iv = state.intervals[state.selectedInterval];
     if (!iv) return;
@@ -810,26 +841,29 @@ function wireUI() {
   });
   $('#edSplit').addEventListener('click', () => {
     const iv = state.intervals[state.selectedInterval];
-    if (iv) splitIntervalAt((iv.top + iv.base) / 2);
+    if (!iv) return;
+    const mid = +((iv.top + iv.base) / 2).toFixed(2);
+    if (mid - iv.top < 0.04) return;
+    const lower = { top: mid, base: iv.base, code: 'UNLOGGED', qual: '', bitumen: '', desc: '' };
+    iv.base = mid;
+    state.intervals.splice(state.selectedInterval + 1, 0, lower);
+    state.selectedInterval++;
+    renderIntervalList();
+    renderEditor();
+    coreScene.renderContacts(state.intervals, state.selectedInterval);
+    redrawGeophysics();
   });
 
-  // Facies chart filter
   $('#chartSearch').addEventListener('input', (e) => renderFaciesChart(e.target.value));
 
-  // Header actions
-  $('#btnHeadTrack').addEventListener('click', toggleHeadTracking);
-  $('#btnHtClose').addEventListener('click', toggleHeadTracking);
-  $('#btnRecenter').addEventListener('click', () => {
-    headTracker.recenter();
-    coreScene.recenterCamera();
-  });
-  $('#htGain').addEventListener('input', (e) => headTracker.setGain(parseFloat(e.target.value)));
-
+  // Audio toggle (SVG icon swap, no emojis)
   $('#btnAudio').addEventListener('click', () => {
     const muted = soundEngine.toggleMute();
-    $('#btnAudio').textContent = muted ? '🔇' : '🔊';
+    $('#audioIconOn').style.display = muted ? 'none' : 'block';
+    $('#audioIconOff').style.display = muted ? 'block' : 'none';
   });
 
+  // Debrief
   $('#btnDebrief').addEventListener('click', openDebrief);
   $('#closeDebrief').addEventListener('click', () => { $('#debriefModal').style.display = 'none'; });
   $('#debriefModal').addEventListener('click', (e) => {
@@ -838,30 +872,27 @@ function wireUI() {
   $('#btnExportCsv').addEventListener('click', () => exportLogCsv(state.dataset, state.intervals, false));
   $('#btnExportOGC').addEventListener('click', () => exportLogCsv(state.dataset, state.intervals, true));
 
-  // Keyboard shortcuts
+  // Clean utility shortcuts (no numbered 1-5 steps)
   window.addEventListener('keydown', (e) => {
     const tag = (e.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
-    if (e.key === '1') setTool('orbit');
-    else if (e.key === '2') setTool('cut');
-    else if (e.key === '3') setTool('scrape');
-    else if (e.key === '4') setTool('poke');
-    else if (e.key === '5') setTool('contact');
-    else if (e.key.toLowerCase() === 'r') coreScene.rollCore(Math.PI / 2);
-    else if (e.key.toLowerCase() === 'p') {
+    const k = e.key.toLowerCase();
+    if (k === 'g') toggleClip();
+    else if (k === 'r') coreScene.rollCore(Math.PI / 2);
+    else if (k === 'p') {
       const ready = coreScene.slots.find(s => !s.tube.lidRemoved && s.tube.cutLeft >= 0.85 && s.tube.cutRight >= 0.85);
       if (ready) { coreScene.peelLid(ready); setTool('scrape'); }
     } else if (e.key === '[') switchSet(state.setIndex - 1);
     else if (e.key === ']') switchSet(state.setIndex + 1);
     else if (e.key === 'Escape') {
       $('#debriefModal').style.display = 'none';
-      $('#pokeCard').style.display = 'none';
+      closeQuickLog();
+      if (state.clipboardOpen) setClipboardOpen(false);
     }
   });
 }
 
 // Boot
 initScene();
-initHeadTracker();
 wireUI();
-loadSession(state.holes[0].id, 'training');
+loadSession(state.holes[0].id);

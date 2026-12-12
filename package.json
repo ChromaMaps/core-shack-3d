@@ -9,7 +9,6 @@
     "preview": "vite preview --open"
   },
   "dependencies": {
-    "@mediapipe/tasks-vision": "^0.10.18",
     "three": "^0.172.0",
     "xlsx": "^0.18.5"
   },
