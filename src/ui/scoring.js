@@ -96,10 +96,6 @@ export function evaluateSession(dataset, userIntervals, fallbackTubes = null) {
       };
     });
 
-  const trueShift = dataset.shiftSimEnabled ? (dataset.trueShift || 0) : 0;
-  const userShift = dataset.userShift || 0;
-  const shiftErrCm = Math.round(Math.abs(userShift - trueShift) * 100);
-
   return {
     z0,
     z1,
@@ -109,9 +105,6 @@ export function evaluateSession(dataset, userIntervals, fallbackTubes = null) {
     groupPct: totalSamples ? groupHits / totalSamples : 0,
     avgContactErrCm: contactCount ? Math.round((contactErrSum / contactCount) * 100) : null,
     prepPct: prepAvg,
-    trueShift,
-    userShift,
-    shiftErrCm,
     rows: truthInRange
   };
 }

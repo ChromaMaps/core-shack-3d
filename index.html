@@ -88,7 +88,7 @@
         </div>
       </div>
 
-      <!-- Pull-Up Wireline Geophysics Clipboard Overlay (game-style log sheet pulled up beside the core) -->
+      <!-- Pull-Up Wireline Geophysics Clipboard Overlay -->
       <div id="geophysClipboard" style="display:none">
         <div class="clip-head">
           <div>
@@ -96,16 +96,6 @@
             <div class="clip-sub mono" id="clipRange">0.00 - 4.50 m</div>
           </div>
           <button id="btnCloseClip" class="clip-close" title="Stow geophysics clipboard (G)">Stow</button>
-        </div>
-        <div class="clip-shift-bar">
-          <label class="chk-inline">
-            <input type="checkbox" id="chkClipShift" checked />
-            <span>Depth offset</span>
-          </label>
-          <button id="clipShiftDown" class="btn-xs">-5cm</button>
-          <input id="clipShiftSlider" type="range" min="-1.5" max="1.5" step="0.05" value="0" />
-          <button id="clipShiftUp" class="btn-xs">+5cm</button>
-          <span class="mono shift-val" id="clipShiftVal">+0.00 m</span>
         </div>
         <div class="clip-canvas-wrap">
           <canvas id="clipGeophysCanvas"></canvas>
@@ -202,7 +192,7 @@
     <aside id="sidebar">
       <div class="tabs" id="sideTabs">
         <button class="on" data-tab="log">Core Log</button>
-        <button data-tab="geophys">Geophysics &amp; Shift</button>
+        <button data-tab="geophys">Geophysics</button>
         <button data-tab="chart">Facies Chart</button>
       </div>
 
@@ -270,27 +260,11 @@
         </div>
       </div>
 
-      <!-- TAB: GEOPHYSICS & DEPTH SHIFT -->
+      <!-- TAB: GEOPHYSICS -->
       <div class="tab-pane" id="pane-geophys">
         <div class="pane-head">
-          <h3>Wireline Geophysics &amp; Depth Shift</h3>
-          <p class="muted small">Read GR, Density, Neutron &amp; Rt markers to align core depths with the wireline log.</p>
-        </div>
-
-        <div class="shift-box">
-          <div class="shift-top">
-            <label class="chk-inline">
-              <input type="checkbox" id="chkShiftSim" checked />
-              <span>Simulate depth offset</span>
-            </label>
-            <span class="mono shift-val" id="shiftVal">+0.00 m</span>
-          </div>
-          <div class="shift-controls">
-            <button id="btnShiftDown" class="btn-xs" title="Shift shallower by 5 cm">-5cm</button>
-            <input id="shiftSlider" type="range" min="-1.5" max="1.5" step="0.05" value="0" />
-            <button id="btnShiftUp" class="btn-xs" title="Shift deeper by 5 cm">+5cm</button>
-            <button id="btnShiftZero" class="btn-xs" title="Reset to 0.00 m">0</button>
-          </div>
+          <h3>Wireline Geophysics</h3>
+          <p class="muted small">GR (0-150 API), Density (1.65-2.65 g/cc), Neutron (0.6-0 v/v), Resistivity (0.2-2000 ohm-m).</p>
         </div>
 
         <div id="geophysWrap">
@@ -320,7 +294,7 @@
         <button id="closeDebrief" class="hbtn">Close</button>
       </div>
 
-      <div class="score-grid five" id="scoreGrid"></div>
+      <div class="score-grid" id="scoreGrid"></div>
 
       <div class="debrief-body">
         <div class="debrief-col">
@@ -341,44 +315,54 @@
     </div>
   </div>
 
-  <!-- FACIES INSPECTOR VIEW (All-Facies Contact Sheet + Live 3D Specimen Viewer) -->
+  <!-- FACIES INSPECTOR VIEW (Large 3D 2/3-Slab Stage + Clean Side Facies Bar) -->
   <section id="inspectorView" style="display:none">
-    <div id="fiLeft">
+    <div id="fiStage">
       <div id="fiCanvasHost"></div>
-      <div id="fiSpecCard">
+
+      <!-- Top-left Specimen Info Card -->
+      <div id="fiOverlayInfo">
         <div class="fi-spec-head">
           <span class="sw big" id="fiSpecSwatch"></span>
           <div style="flex:1;min-width:0">
             <div class="fi-spec-title" id="fiSpecTitle">TCS - Tidal Channel Sand</div>
-            <div class="muted small" id="fiSpecMeta">Middle McMurray · Sand (&lt;10% clay)</div>
+            <div class="fi-spec-meta" id="fiSpecMeta">Middle McMurray · Sand (&lt;10% clay)</div>
           </div>
-          <button id="fiBtnRoll" class="btn ghost small">Roll 90 deg</button>
-          <button id="fiBtnKnife" class="btn ghost small">Knife Sound</button>
         </div>
-        <div class="fi-mods">
-          <button id="fiModRich" class="fmod on">Rich Oil Sand</button>
-          <button id="fiModLean" class="fmod">Lean Oil Sand</button>
-          <button id="fiModWater" class="fmod">Water Sat. (W)</button>
-          <button id="fiModInd" class="fmod">Indurated (IND)</button>
-          <button id="fiModSlab" class="fmod on">Clean 2/3 Slab</button>
-        </div>
-        <p class="muted small" id="fiSpecDesc" style="margin:8px 0 0"></p>
+        <div class="fi-spec-desc" id="fiSpecDesc"></div>
+      </div>
+
+      <!-- Bottom Floating Controls (Prev/Next + Modifiers + Roll + Knife) -->
+      <div id="fiBottomDock">
+        <button id="fiPrev" class="tbtn" title="Previous facies (Up / Left arrow)">Prev</button>
+        <span class="mono fi-counter" id="fiCounter">1 / 74</span>
+        <button id="fiNext" class="tbtn" title="Next facies (Down / Right arrow)">Next</button>
+        <div class="dock-sep"></div>
+        <button id="fiModRich" class="fmod-dark on">Rich</button>
+        <button id="fiModLean" class="fmod-dark">Lean</button>
+        <button id="fiModWater" class="fmod-dark">Water (W)</button>
+        <button id="fiModInd" class="fmod-dark">Indurated (IND)</button>
+        <div class="dock-sep"></div>
+        <button id="fiBtnRoll" class="tbtn">Roll 90</button>
+        <button id="fiBtnResetCam" class="tbtn">Reset View</button>
+        <button id="fiBtnKnife" class="tbtn">Knife Sound</button>
       </div>
     </div>
-    <div id="fiRight">
-      <div class="fi-toolbar">
-        <div>
-          <h3>All Facies Reference Atlas</h3>
-          <div class="muted small">Click any facies tile to inspect its 3D slabbed core and test its knife sound.</div>
+
+    <aside id="fiSidebar">
+      <div class="fi-side-head">
+        <div class="fi-side-top">
+          <div class="seg" id="fiSchemeSeg">
+            <span class="on" data-k="suncor">Suncor</span>
+            <span data-k="syncrude">Syncrude</span>
+          </div>
+          <span class="muted small">2/3 Slab Cut</span>
         </div>
-        <div class="seg" id="fiSchemeSeg">
-          <span class="on" data-k="suncor">Suncor (74)</span>
-          <span data-k="syncrude">Syncrude (48)</span>
-        </div>
-        <input id="fiSearch" type="search" placeholder="Filter facies code, zone, or lithology..." />
+        <input id="fiSearch" type="search" placeholder="Search facies code or name..." />
+        <div id="fiZonePills" class="fi-zone-pills"></div>
       </div>
-      <div id="fiGrid"></div>
-    </div>
+      <div id="fiList" class="fi-list"></div>
+    </aside>
   </section>
 
   <div id="dropOverlay" style="display:none">

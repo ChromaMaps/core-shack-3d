@@ -47,18 +47,18 @@ export function getFaciesMeta(code, scheme = 'suncor') {
   return map[norm.code] || { c: norm.code, s: norm.code, z: '', g: 'X', n: norm.code, col: '#b8b2a4', l: '' };
 }
 
-// Default focus depth & simulated core-to-log shift for each built-in hole (all tubes remain accessible!)
+// Default focus depth for each built-in hole (all tubes remain accessible!)
 const HOLE_PRESETS = {
-  'FH26-GT0820-MR1-VW': { focusZ: 108.5, simShift: 0.45 },
-  'FH26-GT0726-MR1':    { focusZ: 132.0, simShift: 0.60 },
-  'FH26-GT0815-MR1-VW': { focusZ: 89.5,  simShift: -0.50 },
-  'FH26-GT0823-MR1-VW': { focusZ: 108.5, simShift: 0.55 },
-  'FH26-GT0712-MR1':    { focusZ: 88.5,  simShift: -0.35 },
-  'FH26-GT0728-MR1-VW': { focusZ: 98.0,  simShift: -0.40 },
-  'FH26-GT0723-MR1':    { focusZ: 97.0,  simShift: 0.40 },
-  'FH26-GT0814-MR1-VW': { focusZ: 117.5, simShift: -0.45 },
-  'FH26-GT0729-MR1':    { focusZ: 115.0, simShift: 0.50 },
-  'FH26-GT0731-MR1':    { focusZ: 84.5,  simShift: -0.30 }
+  'FH26-GT0820-MR1-VW': { focusZ: 108.5 },
+  'FH26-GT0726-MR1':    { focusZ: 132.0 },
+  'FH26-GT0815-MR1-VW': { focusZ: 89.5 },
+  'FH26-GT0823-MR1-VW': { focusZ: 108.5 },
+  'FH26-GT0712-MR1':    { focusZ: 88.5 },
+  'FH26-GT0728-MR1-VW': { focusZ: 98.0 },
+  'FH26-GT0723-MR1':    { focusZ: 97.0 },
+  'FH26-GT0814-MR1-VW': { focusZ: 117.5 },
+  'FH26-GT0729-MR1':    { focusZ: 115.0 },
+  'FH26-GT0731-MR1':    { focusZ: 84.5 }
 };
 
 export function getAvailableHoles() {
@@ -70,8 +70,7 @@ export function getAvailableHoles() {
       label: '[Mock Atlas] All Suncor Facies',
       minZ: 0,
       maxZ: SUNCOR_FACIES.length * 0.75,
-      focusZ: 0,
-      simShift: 0
+      focusZ: 0
     },
     {
       id: 'MOCK-ALL-SYNCRUDE',
@@ -80,8 +79,7 @@ export function getAvailableHoles() {
       label: '[Mock Atlas] All Syncrude Facies',
       minZ: 0,
       maxZ: SYNCRUDE_FACIES.length * 0.75,
-      focusZ: 0,
-      simShift: 0
+      focusZ: 0
     }
   ];
   for (const id of Object.keys(DEMO_CORE)) {
@@ -89,15 +87,14 @@ export function getAvailableHoles() {
     const rawCore = DEMO_CORE[id];
     const minZ = rawCore[0][0];
     const maxZ = rawCore[rawCore.length - 1][1];
-    const p = HOLE_PRESETS[id] || { focusZ: minZ, simShift: 0.4 };
+    const p = HOLE_PRESETS[id] || { focusZ: minZ };
     holes.push({
       id,
       scheme: 'suncor',
       label: `${id} (Fort Hills)`,
       minZ,
       maxZ,
-      focusZ: p.focusZ,
-      simShift: p.simShift
+      focusZ: p.focusZ
     });
   }
   for (const id of Object.keys(DEMO_CORE_SYN)) {
@@ -111,8 +108,7 @@ export function getAvailableHoles() {
       label: `${id} (Syncrude)`,
       minZ,
       maxZ,
-      focusZ: minZ,
-      simShift: 0.4
+      focusZ: minZ
     });
   }
   holes.sort((a, b) => {
@@ -211,9 +207,6 @@ function buildAllFaciesMockDataset(holeInfo) {
     truth,
     tubes,
     initialSetIndex: 0,
-    trueShift: 0,
-    userShift: 0,
-    shiftSimEnabled: false,
     isMockAll: true
   };
 }
@@ -238,10 +231,7 @@ export function loadHoleDataset(holeInfo, customStore = null) {
       curves: c.curves,
       truth: c.truth,
       tubes,
-      initialSetIndex: 0,
-      trueShift: c.trueShift || 0,
-      userShift: 0,
-      shiftSimEnabled: Math.abs(c.trueShift || 0) > 0.01
+      initialSetIndex: 0
     };
   }
 
@@ -282,10 +272,7 @@ export function loadHoleDataset(holeInfo, customStore = null) {
     curves: rawCurves,
     truth,
     tubes,
-    initialSetIndex,
-    trueShift: holeInfo.simShift ?? 0.45,
-    userShift: 0,
-    shiftSimEnabled: true
+    initialSetIndex
   };
 }
 

@@ -286,7 +286,6 @@ function loadSession(holeId) {
   }
   state.selectedInterval = 0;
 
-  syncShiftControls();
   populateFaciesControls();
   renderFaciesChart();
   rebuildSetJumpDropdown();
@@ -394,19 +393,6 @@ function updateHudReadout() {
     hint = 'Click and drag from depth A to depth B directly on any tube to log that interval.';
   }
   $('#hudHint').textContent = hint;
-}
-
-function syncShiftControls() {
-  if (!state.dataset) return;
-  const v = state.dataset.userShift || 0;
-  const txt = `${v >= 0 ? '+' : ''}${v.toFixed(2)} m`;
-  const on = !!state.dataset.shiftSimEnabled;
-  $('#chkShiftSim').checked = on;
-  $('#chkClipShift').checked = on;
-  $('#shiftSlider').value = String(v);
-  $('#clipShiftSlider').value = String(v);
-  $('#shiftVal').textContent = txt;
-  $('#clipShiftVal').textContent = txt;
 }
 
 function mergeSelectedInterval() {
@@ -615,14 +601,12 @@ async function handleImportedFiles(fileList) {
   const fullEnd = +(Math.ceil((loadedCore ? loadedCore.zMax : loadedCurves.zMax) * 2) / 2).toFixed(2);
   const id = holeName || `Imported_${Date.now().toString().slice(-4)}`;
 
-  const simShift = loadedCurves && loadedCore ? 0.35 : 0.45;
   state.customHoles.set(id, {
     curves,
     truth,
     scheme: 'suncor',
     fullStart,
-    fullEnd,
-    trueShift: simShift
+    fullEnd
   });
 
   const existingIdx = state.holes.findIndex(h => h.id === id);
@@ -633,8 +617,7 @@ async function handleImportedFiles(fileList) {
     label: `${id} (Loaded)`,
     minZ: fullStart,
     maxZ: fullEnd,
-    focusZ: fullStart,
-    simShift
+    focusZ: fullStart
   };
   if (existingIdx >= 0) state.holes[existingIdx] = holeInfo;
   else state.holes.unshift(holeInfo);
@@ -647,13 +630,12 @@ async function handleImportedFiles(fileList) {
 
 function openDebrief() {
   const res = evaluateSession(state.dataset, state.intervals, visibleTubes());
-  $('#debriefSub').textContent = `${state.dataset.hole.id} · ${res.z0.toFixed(2)} - ${res.z1.toFixed(2)} m · Shift ${res.userShift >= 0 ? '+' : ''}${res.userShift.toFixed(2)}m (Reference ${res.trueShift >= 0 ? '+' : ''}${res.trueShift.toFixed(2)}m)`;
+  $('#debriefSub').textContent = `${state.dataset.hole.id} · ${res.z0.toFixed(2)} - ${res.z1.toFixed(2)} m`;
 
   $('#scoreGrid').innerHTML = `
     <div class="sc-card"><b>${Math.round(res.exactPct * 100)}%</b><span>Exact Facies Match</span></div>
     <div class="sc-card"><b>${Math.round(res.groupPct * 100)}%</b><span>Clay / Lithology Group</span></div>
     <div class="sc-card"><b>${res.avgContactErrCm !== null ? '+/-' + res.avgContactErrCm + ' cm' : '--'}</b><span>Contact Accuracy</span></div>
-    <div class="sc-card"><b>+/-${res.shiftErrCm} cm</b><span>Depth Shift Error</span></div>
     <div class="sc-card"><b>${Math.round(res.prepPct * 100)}%</b><span>Cut &amp; 2/3 Slab Prep</span></div>
   `;
 
@@ -685,10 +667,7 @@ function openDebrief() {
     list.appendChild(div);
   });
 
-  $('#debriefTip').textContent = res.shiftErrCm > 10 && state.dataset.shiftSimEnabled
-    ? `Depth shift: reference offset was ${res.trueShift >= 0 ? '+' : ''}${res.trueShift.toFixed(2)} m (your shift: ${res.userShift >= 0 ? '+' : ''}${res.userShift.toFixed(2)} m).`
-    : 'Compare your logged intervals and descriptions against the reference log above.';
-
+  $('#debriefTip').textContent = 'Compare your logged intervals and descriptions against the reference log above.';
   $('#debriefModal').style.display = 'flex';
 }
 
@@ -743,29 +722,6 @@ function wireUI() {
   $('#btnPullGeophys').addEventListener('click', toggleClip);
   $('#btnDockGeophys').addEventListener('click', toggleClip);
   $('#btnCloseClip').addEventListener('click', () => setClipboardOpen(false));
-
-  // Depth Shift Controls (synced between sidebar & pull-up clipboard)
-  const setUserShift = (val) => {
-    if (!state.dataset) return;
-    state.dataset.userShift = +Math.max(-1.5, Math.min(1.5, val)).toFixed(2);
-    syncShiftControls();
-    redrawGeophysics();
-  };
-  const setShiftSim = (enabled) => {
-    if (!state.dataset) return;
-    state.dataset.shiftSimEnabled = enabled;
-    syncShiftControls();
-    redrawGeophysics();
-  };
-  $('#chkShiftSim').addEventListener('change', (e) => setShiftSim(e.target.checked));
-  $('#chkClipShift').addEventListener('change', (e) => setShiftSim(e.target.checked));
-  $('#shiftSlider').addEventListener('input', (e) => setUserShift(parseFloat(e.target.value)));
-  $('#clipShiftSlider').addEventListener('input', (e) => setUserShift(parseFloat(e.target.value)));
-  $('#btnShiftDown').addEventListener('click', () => setUserShift((state.dataset?.userShift || 0) - 0.05));
-  $('#btnShiftUp').addEventListener('click', () => setUserShift((state.dataset?.userShift || 0) + 0.05));
-  $('#clipShiftDown').addEventListener('click', () => setUserShift((state.dataset?.userShift || 0) - 0.05));
-  $('#clipShiftUp').addEventListener('click', () => setUserShift((state.dataset?.userShift || 0) + 0.05));
-  $('#btnShiftZero').addEventListener('click', () => setUserShift(0));
 
   // Quick-Log "Here to Here" Popover controls
   const updQlThk = () => {

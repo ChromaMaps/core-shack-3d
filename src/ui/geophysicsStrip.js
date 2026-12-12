@@ -31,10 +31,6 @@ export function renderGeophysicsStrip(canvas, dataset, visibleTubes, activeTube,
   const zMax = rackBase + padZ;
   const yOf = (z) => headH + ((z - zMin) / (zMax - zMin)) * bodyH;
 
-  // Effective offset between displayed wireline curves and core depths
-  const activeShift = dataset.shiftSimEnabled ? (dataset.trueShift || 0) : 0;
-  const netOffset = activeShift - (dataset.userShift || 0);
-
   // Track layout: Depth | Your Core Strip | GR | DEN/NPHI | RES
   const depthW = 42;
   const coreW = 24;
@@ -122,7 +118,7 @@ export function renderGeophysicsStrip(canvas, dataset, visibleTubes, activeTube,
     }
   }
 
-  // Draw curves shifted by netOffset (so dialing userShift == trueShift snaps markers into alignment!)
+  // Draw wireline curves at true depth
   const drawCurve = (name, x0, x1, color, mapX, dash = []) => {
     g.save();
     g.strokeStyle = color;
@@ -131,7 +127,7 @@ export function renderGeophysicsStrip(canvas, dataset, visibleTubes, activeTube,
     g.beginPath();
     let started = false;
     for (let z = zMin; z <= zMax; z += 0.05) {
-      const v = sampleCurveAt(dataset.curves, name, z - netOffset);
+      const v = sampleCurveAt(dataset.curves, name, z);
       if (!isFinite(v)) { started = false; continue; }
       const frac = Math.max(0, Math.min(1, mapX(v)));
       const x = x0 + frac * (x1 - x0);
@@ -190,9 +186,9 @@ export function renderGeophysicsStrip(canvas, dataset, visibleTubes, activeTube,
     g.moveTo(0, y); g.lineTo(W, y);
     g.stroke();
 
-    const gr = sampleCurveAt(dataset.curves, 'GRGM', hoverDepth - netOffset);
-    const den = sampleCurveAt(dataset.curves, 'DEN', hoverDepth - netOffset);
-    const res = sampleCurveAt(dataset.curves, 'RTAO', hoverDepth - netOffset);
+    const gr = sampleCurveAt(dataset.curves, 'GRGM', hoverDepth);
+    const den = sampleCurveAt(dataset.curves, 'DEN', hoverDepth);
+    const res = sampleCurveAt(dataset.curves, 'RTAO', hoverDepth);
     const tag = `${hoverDepth.toFixed(2)}m · GR ${isFinite(gr) ? Math.round(gr) : '—'} · ρ ${isFinite(den) ? den.toFixed(2) : '—'} · Rt ${isFinite(res) ? (res >= 100 ? Math.round(res) : res.toFixed(1)) : '—'}`;
     g.fillStyle = 'rgba(31,30,29,0.92)';
     const boxY = Math.max(headH + 2, y - 18);

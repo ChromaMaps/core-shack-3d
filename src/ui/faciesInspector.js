@@ -1,23 +1,24 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ZONES, getFaciesList, getKnifePhysicsAt } from '../sim/coreRuns.js';
-import { generateTubeTextures, renderFaciesSwatchCanvas } from '../sim/geologyTextures.js';
+import { generateTubeTextures, renderFaciesSwatchCanvas, generateRulerCanvas } from '../sim/geologyTextures.js';
 import { soundEngine } from '../sim/soundEngine.js';
 
-const CORE_R = 0.052;
-const SLAB_Y = CORE_R * 0.32;
+const CORE_R = 0.050;
+const SLAB_Y = CORE_R * 0.32; // Always crisp 2/3 slab cut
+const SPECIMEN_LEN = 0.80;    // 80 cm specimen on bench
 
 export class FaciesInspector {
   constructor(rootEl) {
     this.root = rootEl;
     this.scheme = 'suncor';
+    this.zoneFilter = 'ALL';
+    this.filteredList = [];
     this.selectedFacies = null;
-    this.mods = { rich: true, isWater: false, isInd: false, slabbed: true };
+    this.mods = { rich: true, isWater: false, isInd: false };
     this.initialized = false;
     this.active = false;
     this.swatchCache = new Map();
-    this.specimenMesh = null;
-    this.mudMesh = null;
     this.rollTarget = 0;
   }
 
@@ -26,21 +27,25 @@ export class FaciesInspector {
     this.initialized = true;
 
     this.stageEl = this.root.querySelector('#fiCanvasHost');
-    this.gridEl = this.root.querySelector('#fiGrid');
+    this.listEl = this.root.querySelector('#fiList');
     this.searchEl = this.root.querySelector('#fiSearch');
+    this.zoneBarEl = this.root.querySelector('#fiZonePills');
 
-    // Setup dedicated crisp 3D specimen viewer
+    // Full-bleed studio core bench scene for close-up 2/3 slab inspection
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x1b1c1f);
 
-    const w = this.stageEl.clientWidth || 420;
-    const h = this.stageEl.clientHeight || 300;
+    const w = this.stageEl.clientWidth || 800;
+    const h = this.stageEl.clientHeight || 600;
     this.camera = new THREE.PerspectiveCamera(34, w / h, 0.02, 12);
-    this.camera.position.set(0, 0.36, 0.44);
+    // Natural overhead-angled core-shack inspection angle looking straight at the flat 2/3 slab cut!
+    this.camera.position.set(0, 0.44, 0.34);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setSize(w, h);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
     this.stageEl.appendChild(this.renderer.domElement);
@@ -48,42 +53,79 @@ export class FaciesInspector {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.target.set(0, 0, 0);
+    this.controls.screenSpacePanning = false;
+    this.controls.target.set(0, 0.0, 0.01);
     this.controls.minDistance = 0.14;
-    this.controls.maxDistance = 1.4;
+    this.controls.maxDistance = 1.6;
+    this.controls.maxPolarAngle = Math.PI * 0.48;
     this.controls.update();
 
-    const hemi = new THREE.HemisphereLight(0xf7f9ff, 0x3b332b, 0.95);
-    const key = new THREE.DirectionalLight(0xfffaf0, 1.45);
-    key.position.set(0.3, 1.6, 0.7);
+    const hemi = new THREE.HemisphereLight(0xf8faff, 0x3b332b, 0.96);
+    const key = new THREE.DirectionalLight(0xfffaf0, 1.48);
+    key.position.set(0.3, 1.8, 0.55);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
     const rim = new THREE.DirectionalLight(0xc8dcf8, 0.65);
-    rim.position.set(-0.5, 0.9, -1.0);
+    rim.position.set(-0.5, 1.0, -0.9);
     this.scene.add(hemi, key, rim);
 
-    // Sample cradle tray
+    // Bench top + cradle + 0.00 - 0.80 m scale ruler right in front of the slabbed specimen
+    const bench = new THREE.Mesh(
+      new THREE.BoxGeometry(2.2, 0.06, 1.1),
+      new THREE.MeshStandardMaterial({ color: 0x37322d, roughness: 0.9 })
+    );
+    bench.position.set(0, -0.09, 0);
+    bench.receiveShadow = true;
+    this.scene.add(bench);
+
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x52575f, roughness: 0.45, metalness: 0.65 });
+    for (const zOff of [-0.048, 0.048]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(SPECIMEN_LEN + 0.06, 0.022, 0.013), railMat);
+      rail.position.set(0, -0.048, zOff);
+      this.scene.add(rail);
+    }
+
     const tray = new THREE.Mesh(
-      new THREE.CylinderGeometry(CORE_R + 0.005, CORE_R + 0.005, 0.64, 36, 1, true, 0, Math.PI),
+      new THREE.CylinderGeometry(CORE_R + 0.0045, CORE_R + 0.0045, SPECIMEN_LEN + 0.015, 36, 1, true, 0, Math.PI),
       new THREE.MeshStandardMaterial({ color: 0xd7d4cb, roughness: 0.55, side: THREE.DoubleSide })
     );
     tray.rotation.z = -Math.PI / 2;
     this.scene.add(tray);
 
+    const rulerCanvas = generateRulerCanvas({ top: 0, base: SPECIMEN_LEN, length: SPECIMEN_LEN });
+    const rulerTex = new THREE.CanvasTexture(rulerCanvas);
+    rulerTex.colorSpace = THREE.SRGBColorSpace;
+    rulerTex.anisotropy = 4;
+    const ruler = new THREE.Mesh(
+      new THREE.PlaneGeometry(SPECIMEN_LEN, 0.042),
+      new THREE.MeshStandardMaterial({ map: rulerTex, roughness: 0.45, metalness: 0.2 })
+    );
+    ruler.rotation.x = -Math.PI / 2;
+    ruler.position.set(0, -0.058, 0.088);
+    this.scene.add(ruler);
+
     this.specimenGroup = new THREE.Group();
     this.scene.add(this.specimenGroup);
 
-    // Wire UI controls
+    // Wire Scheme switch
     this.root.querySelectorAll('#fiSchemeSeg span').forEach(sp => {
       sp.addEventListener('click', () => {
         this.scheme = sp.dataset.k;
+        this.zoneFilter = 'ALL';
         this.root.querySelectorAll('#fiSchemeSeg span').forEach(x => x.classList.toggle('on', x.dataset.k === this.scheme));
-        this.renderGrid(this.searchEl.value);
-        const list = getFaciesList(this.scheme);
-        if (list.length) this.selectFacies(list[0]);
+        this.renderZonePills();
+        this.renderList();
+        if (this.filteredList.length) this.selectFacies(this.filteredList[0]);
       });
     });
 
-    this.searchEl.addEventListener('input', () => this.renderGrid(this.searchEl.value));
+    this.searchEl.addEventListener('input', () => this.renderList());
 
+    // Prev / Next stepping buttons
+    this.root.querySelector('#fiPrev').addEventListener('click', () => this.stepFacies(-1));
+    this.root.querySelector('#fiNext').addEventListener('click', () => this.stepFacies(1));
+
+    // Modifier pills (Rich / Lean / Water / Indurated)
     const bindMod = (id, fn) => {
       const btn = this.root.querySelector(id);
       if (btn) btn.addEventListener('click', () => { fn(); this.syncModButtons(); this.rebuildSpecimen(); });
@@ -92,22 +134,36 @@ export class FaciesInspector {
     bindMod('#fiModLean', () => { this.mods.rich = false; this.mods.isWater = false; this.mods.isInd = false; });
     bindMod('#fiModWater', () => { this.mods.isWater = !this.mods.isWater; if (this.mods.isWater) this.mods.isInd = false; });
     bindMod('#fiModInd', () => { this.mods.isInd = !this.mods.isInd; if (this.mods.isInd) this.mods.isWater = false; });
-    bindMod('#fiModSlab', () => { this.mods.slabbed = !this.mods.slabbed; });
 
     this.root.querySelector('#fiBtnRoll').addEventListener('click', () => {
       this.rollTarget += Math.PI / 2;
     });
+    this.root.querySelector('#fiBtnResetCam').addEventListener('click', () => {
+      this.rollTarget = 0;
+      this.camera.position.set(0, 0.44, 0.34);
+      this.controls.target.set(0, 0.0, 0.01);
+      this.controls.update();
+    });
     this.root.querySelector('#fiBtnKnife').addEventListener('click', () => {
       if (!this.selectedFacies) return;
       const mockDs = this.makeMockDataset(this.selectedFacies);
-      const phys = getKnifePhysicsAt(mockDs, 0.3);
+      const phys = getKnifePhysicsAt(mockDs, 0.4);
       soundEngine.playPoke(phys.sound);
+    });
+
+    // Arrow key navigation through facies when Inspector is active
+    window.addEventListener('keydown', (e) => {
+      if (!this.active) return;
+      const tag = (e.target.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); this.stepFacies(1); }
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); this.stepFacies(-1); }
     });
 
     this.resizeObs = new ResizeObserver(() => {
       if (!this.active) return;
-      const cw = this.stageEl.clientWidth || 420;
-      const ch = this.stageEl.clientHeight || 300;
+      const cw = this.stageEl.clientWidth || 800;
+      const ch = this.stageEl.clientHeight || 600;
       this.camera.aspect = cw / ch;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(cw, ch);
@@ -115,7 +171,8 @@ export class FaciesInspector {
     this.resizeObs.observe(this.stageEl);
 
     this.syncModButtons();
-    this.renderGrid('');
+    this.renderZonePills();
+    this.renderList();
     const list = getFaciesList(this.scheme);
     const tcs = list.find(f => f.c === 'TCS') || list[0];
     if (tcs) this.selectFacies(tcs);
@@ -126,12 +183,19 @@ export class FaciesInspector {
     this.active = active;
     if (active) {
       this.init();
-      const cw = this.stageEl.clientWidth || 420;
-      const ch = this.stageEl.clientHeight || 300;
+      const cw = this.stageEl.clientWidth || 800;
+      const ch = this.stageEl.clientHeight || 600;
       this.camera.aspect = cw / ch;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(cw, ch);
     }
+  }
+
+  stepFacies(delta) {
+    if (!this.filteredList.length) return;
+    const cur = this.selectedFacies ? this.filteredList.findIndex(f => f.c === this.selectedFacies.c) : 0;
+    const next = (cur + delta + this.filteredList.length) % this.filteredList.length;
+    this.selectFacies(this.filteredList[next], true);
   }
 
   syncModButtons() {
@@ -139,7 +203,6 @@ export class FaciesInspector {
     this.root.querySelector('#fiModLean').classList.toggle('on', !this.mods.rich && !this.mods.isWater && !this.mods.isInd);
     this.root.querySelector('#fiModWater').classList.toggle('on', this.mods.isWater);
     this.root.querySelector('#fiModInd').classList.toggle('on', this.mods.isInd);
-    this.root.querySelector('#fiModSlab').classList.toggle('on', this.mods.slabbed);
   }
 
   makeMockDataset(facies) {
@@ -154,17 +217,24 @@ export class FaciesInspector {
     };
   }
 
-  selectFacies(facies) {
+  selectFacies(facies, scrollIntoView = false) {
     this.selectedFacies = facies;
     this.root.querySelector('#fiSpecSwatch').style.background = facies.col;
     this.root.querySelector('#fiSpecTitle').textContent = `${facies.s} - ${facies.n}`;
     const zObj = ZONES.find(z => z.key === facies.z);
-    const grpNames = { S: 'Sand (<10% clay)', SH: 'Sand-dom Heterolithic (10-35% clay)', MH: 'Mud-dom Heterolithic (35-65% clay)', M: 'Mud / Clay (>65% clay)', C: 'Coal / Carbonaceous', L: 'Limestone', T: 'Till / Glacial', X: 'Other' };
-    this.root.querySelector('#fiSpecMeta').textContent = `${zObj ? zObj.name : 'General'} · ${grpNames[facies.g] || facies.g}`;
+    const grpNames = { S: 'Sand (<10% clay)', SH: 'Sand-dom Heterolithic (10-35%)', MH: 'Mud-dom Heterolithic (35-65%)', M: 'Mud / Clay (>65%)', C: 'Coal / Carbonaceous', L: 'Limestone', T: 'Till / Glacial', X: 'Other' };
+    this.root.querySelector('#fiSpecMeta').textContent = `${zObj ? zObj.name : 'Other'} · ${grpNames[facies.g] || facies.g}`;
     this.root.querySelector('#fiSpecDesc').textContent = facies.l || '';
 
-    this.root.querySelectorAll('.fi-card').forEach(c => {
-      c.classList.toggle('on', c.dataset.code === facies.c);
+    const idx = this.filteredList.findIndex(f => f.c === facies.c);
+    this.root.querySelector('#fiCounter').textContent = idx >= 0
+      ? `${idx + 1} / ${this.filteredList.length}`
+      : `-- / ${this.filteredList.length}`;
+
+    this.root.querySelectorAll('.fi-row').forEach(r => {
+      const on = r.dataset.code === facies.c;
+      r.classList.toggle('on', on);
+      if (on && scrollIntoView) r.scrollIntoView({ block: 'nearest' });
     });
     this.rebuildSpecimen();
   }
@@ -180,8 +250,11 @@ export class FaciesInspector {
       }
     }
 
+    // Empty PVC trough for NR
+    if (this.selectedFacies.c === 'NR') return;
+
     const mockDs = this.makeMockDataset(this.selectedFacies);
-    const tube = { top: 0, base: 0.60, length: 0.60 };
+    const tube = { top: 0, base: SPECIMEN_LEN, length: SPECIMEN_LEN };
     const pack = generateTubeTextures(mockDs, tube);
 
     const makeTex = (cv, isCol = false) => {
@@ -194,91 +267,101 @@ export class FaciesInspector {
       return t;
     };
 
-    const gCyl = new THREE.CylinderGeometry(CORE_R, CORE_R, 0.60, 56, 32, false);
-    if (this.mods.slabbed) {
-      const pos = gCyl.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        const ox = pos.getX(i);
-        if (ox < -SLAB_Y) pos.setX(i, -SLAB_Y);
-      }
-      pos.needsUpdate = true;
-      gCyl.computeVertexNormals();
+    // Always build the crisp 2/3-slabbed cylinder (top 1/3 carved flat to SLAB_Y)
+    const gCyl = new THREE.CylinderGeometry(CORE_R, CORE_R, SPECIMEN_LEN, 64, 48, false);
+    const pos = gCyl.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const ox = pos.getX(i);
+      if (ox < -SLAB_Y) pos.setX(i, -SLAB_Y);
     }
+    pos.needsUpdate = true;
+    gCyl.computeVertexNormals();
 
-    const mat = this.mods.slabbed
-      ? new THREE.MeshStandardMaterial({
-          map: makeTex(pack.geoDiff, true),
-          bumpMap: makeTex(pack.geoBump, false),
-          bumpScale: 0.0048,
-          roughnessMap: makeTex(pack.geoRough, false),
-          roughness: 1.0,
-          metalness: 0.04
-        })
-      : new THREE.MeshStandardMaterial({
-          map: makeTex(pack.mudDiff, true),
-          bumpMap: makeTex(pack.mudBump, false),
-          bumpScale: 0.0055,
-          roughness: 0.94
-        });
+    const mat = new THREE.MeshStandardMaterial({
+      map: makeTex(pack.geoDiff, true),
+      bumpMap: makeTex(pack.geoBump, false),
+      bumpScale: 0.0046,
+      roughnessMap: makeTex(pack.geoRough, false),
+      roughness: 1.0,
+      metalness: 0.04
+    });
 
     const mesh = new THREE.Mesh(gCyl, mat);
     mesh.rotation.z = -Math.PI / 2;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
     this.specimenGroup.add(mesh);
   }
 
-  renderGrid(filter = '') {
-    this.gridEl.innerHTML = '';
-    const q = filter.trim().toLowerCase();
+  renderZonePills() {
+    this.zoneBarEl.innerHTML = '';
+    const list = getFaciesList(this.scheme);
+    const pills = [{ key: 'ALL', label: 'All' }, ...ZONES.filter(z => list.some(f => f.z === z.key)).map(z => ({ key: z.key, label: z.key }))];
+
+    pills.forEach(p => {
+      const btn = document.createElement('button');
+      btn.className = 'zpill' + (this.zoneFilter === p.key ? ' on' : '');
+      btn.textContent = p.label;
+      btn.addEventListener('click', () => {
+        this.zoneFilter = p.key;
+        this.renderZonePills();
+        this.renderList();
+        if (this.filteredList.length && (!this.selectedFacies || !this.filteredList.some(f => f.c === this.selectedFacies.c))) {
+          this.selectFacies(this.filteredList[0]);
+        }
+      });
+      this.zoneBarEl.appendChild(btn);
+    });
+  }
+
+  renderList() {
+    this.listEl.innerHTML = '';
+    const q = (this.searchEl.value || '').trim().toLowerCase();
     const list = getFaciesList(this.scheme);
 
-    const groups = [...ZONES, { key: '', name: 'Other / No Recovery' }];
-    groups.forEach(z => {
-      const items = list.filter(f => (f.z || '') === z.key && (
-        !q ||
-        f.c.toLowerCase().includes(q) ||
-        f.s.toLowerCase().includes(q) ||
-        f.n.toLowerCase().includes(q) ||
-        (f.l || '').toLowerCase().includes(q)
-      ));
-      if (!items.length) return;
-
-      const sec = document.createElement('div');
-      sec.className = 'fi-zone-sec';
-      sec.innerHTML = `<div class="fi-zhead"><span class="sw" style="background:${z.color || '#ccc'}"></span><b>${z.name}</b> <span class="muted small">(${items.length})</span></div>`;
-      const grid = document.createElement('div');
-      grid.className = 'fi-cards';
-
-      items.forEach(f => {
-        const card = document.createElement('div');
-        card.className = 'fi-card' + (this.selectedFacies && this.selectedFacies.c === f.c ? ' on' : '');
-        card.dataset.code = f.c;
-
-        const cacheKey = `${this.scheme}_${f.c}`;
-        let dataUrl = this.swatchCache.get(cacheKey);
-        if (!dataUrl) {
-          const sw = renderFaciesSwatchCanvas(f, { rich: true });
-          dataUrl = sw.toDataURL();
-          this.swatchCache.set(cacheKey, dataUrl);
-        }
-
-        card.innerHTML = `
-          <img class="fi-thumb" src="${dataUrl}" alt="${f.s}" />
-          <div class="fi-card-meta">
-            <div class="fi-card-top">
-              <span class="sw" style="background:${f.col}"></span>
-              <b>${f.s}</b>
-              <span class="fi-grp">${f.g}</span>
-            </div>
-            <div class="fi-card-name">${f.n}</div>
-          </div>
-        `;
-        card.addEventListener('click', () => this.selectFacies(f));
-        grid.appendChild(card);
-      });
-
-      sec.appendChild(grid);
-      this.gridEl.appendChild(sec);
+    this.filteredList = list.filter(f => {
+      if (this.zoneFilter !== 'ALL' && (f.z || '') !== this.zoneFilter) return false;
+      if (!q) return true;
+      return f.c.toLowerCase().includes(q)
+        || f.s.toLowerCase().includes(q)
+        || f.n.toLowerCase().includes(q)
+        || (f.l || '').toLowerCase().includes(q);
     });
+
+    this.filteredList.forEach(f => {
+      const row = document.createElement('div');
+      row.className = 'fi-row' + (this.selectedFacies && this.selectedFacies.c === f.c ? ' on' : '');
+      row.dataset.code = f.c;
+
+      const cacheKey = `${this.scheme}_${f.c}`;
+      let dataUrl = this.swatchCache.get(cacheKey);
+      if (!dataUrl) {
+        const sw = renderFaciesSwatchCanvas(f, { rich: true });
+        dataUrl = sw.toDataURL();
+        this.swatchCache.set(cacheKey, dataUrl);
+      }
+
+      row.innerHTML = `
+        <img class="fi-row-thumb" src="${dataUrl}" alt="${f.s}" />
+        <div class="fi-row-info">
+          <div class="fi-row-top">
+            <span class="sw" style="background:${f.col}"></span>
+            <b>${f.s}</b>
+            <span class="fi-grp">${f.z || 'NR'} · ${f.g}</span>
+          </div>
+          <div class="fi-row-name">${f.n}</div>
+        </div>
+      `;
+      row.addEventListener('click', () => this.selectFacies(f));
+      this.listEl.appendChild(row);
+    });
+
+    if (this.selectedFacies) {
+      const idx = this.filteredList.findIndex(f => f.c === this.selectedFacies.c);
+      this.root.querySelector('#fiCounter').textContent = idx >= 0
+        ? `${idx + 1} / ${this.filteredList.length}`
+        : `-- / ${this.filteredList.length}`;
+    }
   }
 
   animate = () => {
