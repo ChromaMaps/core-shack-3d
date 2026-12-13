@@ -17,6 +17,50 @@ export function getHoleLocation(holeId) {
   return EXAMPLE_LOC[holeId] || null;
 }
 
+/**
+ * Ultra-fast lightweight hole summary for Map & Cross-Section (zero tube/Float32Array allocations!).
+ */
+export function getHoleQuickSummary(holeInfo, customStore = null) {
+  const loc = getHoleLocation(holeInfo.id);
+  if (holeInfo.isCustom && customStore) {
+    const tops = getFormationTops({ truth: customStore.truth, scheme: customStore.scheme || 'suncor' });
+    return {
+      id: holeInfo.id,
+      label: holeInfo.label,
+      scheme: customStore.scheme || 'suncor',
+      isMockAll: false,
+      loc,
+      zStart: +customStore.fullStart.toFixed(2),
+      zEnd: +customStore.fullEnd.toFixed(2),
+      tops,
+      curves: customStore.curves,
+      truth: customStore.truth
+    };
+  }
+  const isSyn = holeInfo.scheme === 'syncrude';
+  const rawCore = isSyn ? DEMO_CORE_SYN[holeInfo.id] : DEMO_CORE[holeInfo.id];
+  const rawCurves = isSyn ? EXAMPLES_SYN[holeInfo.id] : EXAMPLES[holeInfo.id];
+  const truth = (rawCore || []).map(([top, base, legend, rawCode]) => {
+    const norm = normalizeFaciesCode(rawCode, holeInfo.scheme);
+    return { top: +top.toFixed(2), base: +base.toFixed(2), legend: legend || '', code: norm.code, qual: norm.qual };
+  });
+  const zStart = +(Math.floor(holeInfo.minZ * 2) / 2).toFixed(2);
+  const zEnd = +(Math.ceil(holeInfo.maxZ * 2) / 2).toFixed(2);
+  const tops = getFormationTops({ truth, scheme: holeInfo.scheme });
+  return {
+    id: holeInfo.id,
+    label: holeInfo.label,
+    scheme: holeInfo.scheme,
+    isMockAll: !!holeInfo.isMockAll,
+    loc,
+    zStart,
+    zEnd,
+    tops,
+    curves: rawCurves,
+    truth
+  };
+}
+
 export function getFormationTops(dataset) {
   if (!dataset || !dataset.truth) return {};
   const fmMap = { Q: 'Q', KGR: 'KGR', KC: 'KC', UKM: 'KM', MKM: 'KM', LKM: 'KM', DW: 'DW' };

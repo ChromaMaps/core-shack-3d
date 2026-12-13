@@ -32,6 +32,8 @@ export class Log2DView {
     this.dragRange = null;   // { z0, z1 }
     this.dragContact = null; // { idx, depth, minD, maxD }
     this.active = false;
+    this.staticCanvas = document.createElement('canvas');
+    this._staticDirty = true;
 
     this.bindEvents();
   }
@@ -65,6 +67,7 @@ export class Log2DView {
     this.dataset = dataset;
     this.intervals = intervals || [];
     this.selectedIndex = selectedIndex || 0;
+    this._staticDirty = true;
     if (this.active) this.render();
   }
 
@@ -83,6 +86,7 @@ export class Log2DView {
     // Stay safely under browser 16384px max 2D canvas height
     const maxSafePxPerM = Math.max(12, Math.floor(15200 / (spanM * dpr)));
     this.pxPerM = Math.max(8, Math.min(Math.min(96, maxSafePxPerM), +(this.pxPerM * factor).toFixed(1)));
+    this._staticDirty = true;
     if (this.scaleLabelEl) this.scaleLabelEl.textContent = `${Math.round(this.pxPerM)} px/m`;
     this.render();
     if (this.dataset) this.scrollToDepth(midZ);
@@ -90,6 +94,7 @@ export class Log2DView {
 
   setShowTruth(on) {
     this.showTruth = !!on;
+    this._staticDirty = true;
     this.render();
   }
 
@@ -166,6 +171,7 @@ export class Log2DView {
         const z = this.snap(zRaw, e.shiftKey);
         const clamped = +Math.max(this.dragContact.minD, Math.min(this.dragContact.maxD, z)).toFixed(2);
         this.dragContact.depth = clamped;
+        this._staticDirty = true;
         if (this.cb.onContactDrag) {
           this.cb.onContactDrag(this.dragContact.idx, clamped, e.clientX, e.clientY);
         }
@@ -175,7 +181,7 @@ export class Log2DView {
 
       if (this.dragRange) {
         this.dragRange.z1 = this.snap(zRaw, e.shiftKey);
-        this.renderBody();
+        this.renderOverlayOnly();
         return;
       }
 
@@ -184,14 +190,14 @@ export class Log2DView {
       else if (inLogCol) cv.style.cursor = 'crosshair';
       else cv.style.cursor = 'default';
 
-      this.renderBody();
+      this.renderOverlayOnly();
     });
 
     cv.addEventListener('pointerleave', () => {
       if (!this.dragRange && !this.dragContact) {
         this.hoverDepth = null;
         if (this.readoutEl) this.readoutEl.textContent = 'Hover log to inspect curves · Drag on Your Log column to log range';
-        this.renderBody();
+        this.renderOverlayOnly();
       }
     });
 
@@ -232,7 +238,10 @@ export class Log2DView {
     });
 
     this.resizeObs = new ResizeObserver(() => {
-      if (this.active) this.render();
+      if (this.active) {
+        this._staticDirty = true;
+        this.render();
+      }
     });
     if (this.scrollEl) this.resizeObs.observe(this.scrollEl);
   }
@@ -323,17 +332,72 @@ export class Log2DView {
     const z1 = this.dataset.zEnd;
     const H = Math.max(400, Math.ceil((z1 - z0) * this.pxPerM) + 20);
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pw = Math.round(W * dpr);
+    const ph = Math.round(H * dpr);
 
-    if (this.bodyCanvas.width !== Math.round(W * dpr) || this.bodyCanvas.height !== Math.round(H * dpr)) {
-      this.bodyCanvas.width = Math.round(W * dpr);
-      this.bodyCanvas.height = Math.round(H * dpr);
+    if (this.bodyCanvas.width !== pw || this.bodyCanvas.height !== ph) {
+      this.bodyCanvas.width = pw;
+      this.bodyCanvas.height = ph;
       this.bodyCanvas.style.width = `${W}px`;
       this.bodyCanvas.style.height = `${H}px`;
+      this._staticDirty = true;
     }
+
+    if (this._staticDirty || this.staticCanvas.width !== pw || this.staticCanvas.height !== ph) {
+      this.staticCanvas.width = pw;
+      this.staticCanvas.height = ph;
+      const g = this.staticCanvas.getContext('2d');
+      g.save();
+      g.scale(dpr, dpr);
+      this.drawStaticLayer(g, W, H, z0, z1);
+      g.restore();
+      this._staticDirty = false;
+    }
+
+    this.renderOverlayOnly();
+  }
+
+  renderOverlayOnly() {
+    if (!this.dataset || !this.scrollEl || !this.staticCanvas.width) return;
+    const W = Math.max(540, this.scrollEl.clientWidth - 16);
+    const z0 = this.dataset.zStart;
+    const z1 = this.dataset.zEnd;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const L = this.getLayout(W);
+    const yOf = (z) => (z - z0) * this.pxPerM;
 
     const g = this.bodyCanvas.getContext('2d');
     g.save();
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.drawImage(this.staticCanvas, 0, 0);
     g.scale(dpr, dpr);
+
+    // Live drag-range highlight on YOUR LOG column
+    if (this.dragRange) {
+      const top = Math.min(this.dragRange.z0, this.dragRange.z1);
+      const base = Math.max(this.dragRange.z0, this.dragRange.z1);
+      const y0 = yOf(top), y1 = yOf(base);
+      g.fillStyle = 'rgba(217, 119, 87, 0.28)';
+      g.fillRect(L.xLog, y0, L.logW, Math.max(2, y1 - y0));
+      g.strokeStyle = '#d97757';
+      g.lineWidth = 2;
+      g.strokeRect(L.xLog + 1, y0, L.logW - 2, Math.max(2, y1 - y0));
+    }
+
+    // Hover crosshair
+    if (this.hoverDepth !== null && this.hoverDepth >= z0 && this.hoverDepth <= z1) {
+      const y = yOf(this.hoverDepth);
+      g.strokeStyle = 'rgba(217, 119, 87, 0.85)';
+      g.lineWidth = 1.2;
+      g.beginPath();
+      g.moveTo(0, y); g.lineTo(W, y);
+      g.stroke();
+    }
+
+    g.restore();
+  }
+
+  drawStaticLayer(g, W, H, z0, z1) {
     const L = this.getLayout(W);
     const yOf = (z) => (z - z0) * this.pxPerM;
 
@@ -466,29 +530,5 @@ export class Log2DView {
       g.fillText(fm.label, L.xLog - tw + 1, y - 4);
       g.restore();
     });
-
-    // Live drag-range highlight on YOUR LOG column
-    if (this.dragRange) {
-      const top = Math.min(this.dragRange.z0, this.dragRange.z1);
-      const base = Math.max(this.dragRange.z0, this.dragRange.z1);
-      const y0 = yOf(top), y1 = yOf(base);
-      g.fillStyle = 'rgba(217, 119, 87, 0.28)';
-      g.fillRect(L.xLog, y0, L.logW, Math.max(2, y1 - y0));
-      g.strokeStyle = '#d97757';
-      g.lineWidth = 2;
-      g.strokeRect(L.xLog + 1, y0, L.logW - 2, Math.max(2, y1 - y0));
-    }
-
-    // Hover crosshair
-    if (this.hoverDepth !== null && this.hoverDepth >= z0 && this.hoverDepth <= z1) {
-      const y = yOf(this.hoverDepth);
-      g.strokeStyle = 'rgba(217, 119, 87, 0.85)';
-      g.lineWidth = 1.2;
-      g.beginPath();
-      g.moveTo(0, y); g.lineTo(W, y);
-      g.stroke();
-    }
-
-    g.restore();
   }
 }

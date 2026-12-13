@@ -68,7 +68,6 @@ export class CoreScene {
     this.loupeEnabled = false;
     this.pointerPx = { x: 0, y: 0, inside: false };
     this.dataset = null;
-    this.slots = [];
     this.activeTubeIndex = 0;
     this.textureCache = new Map();
 

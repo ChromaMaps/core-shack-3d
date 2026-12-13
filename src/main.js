@@ -9,6 +9,7 @@ import {
   getKnifeFaciesReadout,
   draftDescription,
   getHoleLocation,
+  getHoleQuickSummary,
   getFormationTops
 } from './sim/coreRuns.js';
 import { CoreScene } from './sim/CoreScene.js';
@@ -18,6 +19,7 @@ import {
   parseLasText,
   parseCoreWorkbook,
   autoPickFromCurves,
+  autoLogFromCurves,
   synthesizeCurvesFromCore
 } from './sim/fileImporters.js';
 import { renderGeophysicsStrip, depthFromGeophysicsEvent } from './ui/geophysicsStrip.js';
@@ -115,29 +117,25 @@ function buildMultiHoleEntries() {
   return state.holes
     .filter(h => !h.isMockAll)
     .map(h => {
-      let ds;
-      if (state.dataset && state.dataset.hole.id === h.id) {
-        ds = state.dataset;
-      } else {
-        ds = state.holeDatasetCache.get(h.id);
-        if (!ds) {
-          const customStore = h.isCustom ? state.customHoles.get(h.id) : null;
-          ds = loadHoleDataset(h, customStore);
-          state.holeDatasetCache.set(h.id, ds);
-        }
+      let summary = state.holeDatasetCache.get(h.id);
+      if (!summary) {
+        const customStore = h.isCustom ? state.customHoles.get(h.id) : null;
+        summary = getHoleQuickSummary(h, customStore);
+        state.holeDatasetCache.set(h.id, summary);
       }
       const saved = (state.dataset && state.dataset.hole.id === h.id)
         ? state.intervals
         : loadIntervalsFromStorage(h.id);
       return {
-        id: h.id,
-        label: h.label,
-        scheme: h.scheme,
-        isMockAll: !!h.isMockAll,
-        dataset: ds,
-        userIntervals: saved,
-        loc: getHoleLocation(h.id),
-        tops: getFormationTops(ds)
+        ...summary,
+        dataset: {
+          zStart: summary.zStart,
+          zEnd: summary.zEnd,
+          curves: summary.curves,
+          truth: summary.truth,
+          scheme: summary.scheme
+        },
+        userIntervals: saved
       };
     });
 }
@@ -1035,11 +1033,28 @@ function wireUI() {
     applyTheme(cur === 'light' ? 'dark' : 'light');
   });
 
-  // Collapsible right sidebar & 2D -> 3D shortcut
+  // Collapsible right sidebar, 2D -> 3D shortcut & 2D Auto-Logger
   $('#btnToggleSidebar').addEventListener('click', () => {
     $('#workspace').classList.toggle('side-collapsed');
   });
   $('#btnLog2dTo3D')?.addEventListener('click', () => setAppView('bench'));
+  $('#btnAutoLog2D')?.addEventListener('click', () => {
+    if (!state.dataset) return;
+    const picked = autoLogFromCurves(state.dataset);
+    if (!picked.length) {
+      toast('No wireline curves available to auto-log this hole.', true);
+      return;
+    }
+    pushUndoSnapshot();
+    state.intervals = picked;
+    state.selectedInterval = 0;
+    saveIntervalsToStorage();
+    renderIntervalList();
+    renderEditor();
+    coreScene.renderContacts(state.intervals, state.selectedInterval);
+    redrawGeophysics();
+    toast(`Auto-logged ${picked.length} intervals from wireline curves (Ctrl+Z to undo)`);
+  });
 
   // Wet/Dry core surface & Overhead Inspection Lamp toggles
   let wetOn = false;

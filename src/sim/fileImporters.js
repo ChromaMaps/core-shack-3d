@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { normalizeFaciesCode, getFaciesMeta } from './coreRuns.js';
+import { normalizeFaciesCode, getFaciesMeta, draftDescription } from './coreRuns.js';
 
 const NULLS = [-999.25, -9999, -999, 999.25, 9999, -999.2500];
 
@@ -410,6 +410,125 @@ export async function parseCoreWorkbook(file) {
   truth.sort((a, b) => a.top - b.top);
   const name = file.name.replace(/\.\w+$/, '').replace(/^WL_/i, '');
   return { name, truth, zMin: truth[0].top, zMax: truth[truth.length - 1].base };
+}
+
+/**
+ * Scheme-aware Wireline Auto-Logger for the 2D Log & Core Bench:
+ * Picks facies across [zStart, zEnd] from GR, DEN, NPHI, PE, and Rt curves,
+ * merges thin noise spikes (<0.30m), and auto-drafts geological descriptions.
+ */
+export function autoLogFromCurves(dataset) {
+  const curves = dataset?.curves;
+  if (!curves || !curves.GRGM || !curves.GRGM.length) return [];
+  const scheme = dataset.scheme || 'suncor';
+  const isSyn = scheme === 'syncrude';
+  const zStart = dataset.zStart;
+  const zEnd = dataset.zEnd;
+  const step = curves.step || 0.05;
+
+  const sample = (arr, z) => {
+    if (!arr) return NaN;
+    const i = Math.round((z - curves.z0) / step);
+    if (i < 0 || i >= arr.length) return NaN;
+    const v = arr[i];
+    return v === null || v === undefined ? NaN : v;
+  };
+
+  // Detect Devonian top (first sustained dense carbonate DEN > 2.44 or PE > 4.0 in lower 35% of hole)
+  let dwTop = Infinity;
+  const dwSearchStart = zStart + (zEnd - zStart) * 0.55;
+  let dwRun = 0;
+  for (let z = dwSearchStart; z <= zEnd; z = +(z + step).toFixed(2)) {
+    const den = sample(curves.DEN, z);
+    const pe = sample(curves.PDPE, z);
+    if ((isFinite(den) && den > 2.44) || (isFinite(pe) && pe > 4.0)) {
+      dwRun++;
+      if (dwRun >= 6) { dwTop = +(z - 5 * step).toFixed(2); break; }
+    } else {
+      dwRun = 0;
+    }
+  }
+
+  const raw = [];
+  for (let z = zStart; z < zEnd - 0.001; z = +(z + step).toFixed(2)) {
+    const gr = sample(curves.GRGM, z);
+    const den = sample(curves.DEN, z);
+    const res = sample(curves.RTAO, z);
+    const pe = sample(curves.PDPE, z);
+
+    let code = isSyn ? '11' : 'TCS';
+    let qual = '';
+    let bitumen = '';
+
+    if (z >= dwTop || (isFinite(den) && den > 2.48) || (isFinite(pe) && pe > 4.2)) {
+      if (isSyn) code = (isFinite(gr) && gr < 48) ? '33' : '31';
+      else code = (isFinite(gr) && gr < 48) ? 'MIC' : 'ARG';
+    } else if (isFinite(den) && den < 1.72) {
+      code = isSyn ? '95' : 'COAL';
+    } else if (isFinite(gr)) {
+      const vcl = Math.max(0, Math.min(1, (gr - 26) / 86));
+      if (vcl < 0.24) {
+        code = isSyn ? '11' : 'TCS';
+        if (isFinite(res) && res < 16) { qual = 'W'; bitumen = 'water saturated'; }
+        else if (isFinite(den) && den > 2.34) { qual = 'IND'; }
+        else bitumen = (isFinite(res) && res > 75) ? 'rich bitumen' : 'moderate to rich bitumen';
+      } else if (vcl < 0.46) {
+        code = isSyn ? '7' : 'TCTF';
+        if (isFinite(res) && res < 14) { qual = 'W'; bitumen = 'water saturated'; }
+        else bitumen = (isFinite(res) && res > 55) ? 'moderate to rich bitumen' : 'lean bitumen';
+      } else if (vcl < 0.72) {
+        code = isSyn ? '10' : 'TFS';
+        bitumen = 'lean bitumen';
+      } else {
+        if (isSyn) code = (isFinite(den) && den < 2.08) ? '26' : '1';
+        else code = (isFinite(den) && den < 2.08) ? 'SMS' : 'TFM';
+      }
+    }
+    raw.push({ z, code, qual, bitumen });
+  }
+
+  // Group contiguous samples into beds
+  const beds = [];
+  let cur = null;
+  for (const r of raw) {
+    const key = `${r.code}|${r.qual}`;
+    if (!cur || cur.key !== key) {
+      if (cur) beds.push(cur);
+      cur = { key, top: r.z, base: +Math.min(zEnd, r.z + step).toFixed(2), code: r.code, qual: r.qual, bitumen: r.bitumen };
+    } else {
+      cur.base = +Math.min(zEnd, r.z + step).toFixed(2);
+    }
+  }
+  if (cur) beds.push(cur);
+
+  // Merge tiny <0.30m noise spikes into neighbour (preserve COAL and IND)
+  const merged = [];
+  for (const b of beds) {
+    const isSpecial = b.code === 'COAL' || b.code === '95' || b.qual === 'IND';
+    if (merged.length && (b.base - b.top) < 0.30 && !isSpecial) {
+      merged[merged.length - 1].base = b.base;
+    } else {
+      merged.push(b);
+    }
+  }
+
+  // Final pass: merge adjacent identical beds and draft descriptions
+  const out = [];
+  for (const b of merged) {
+    const prev = out[out.length - 1];
+    if (prev && prev.code === b.code && prev.qual === b.qual) {
+      prev.base = b.base;
+    } else {
+      const iv = { top: b.top, base: b.base, code: b.code, qual: b.qual, bitumen: b.bitumen, desc: '' };
+      iv.desc = draftDescription(iv, scheme);
+      out.push(iv);
+    }
+  }
+  if (out.length) {
+    out[0].top = zStart;
+    out[out.length - 1].base = zEnd;
+  }
+  return out;
 }
 
 /**
