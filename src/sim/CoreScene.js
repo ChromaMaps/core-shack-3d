@@ -898,37 +898,45 @@ export class CoreScene {
     s.tube.rotationAngle = s.targetRotX;
   }
 
-  makeIntervalBarTexture(label, bgHex, isSelected) {
+  makeIntervalBarTexture(label, bgHex, isSelected, barW = 0.3, barD = 0.025) {
     const c = document.createElement('canvas');
-    c.width = 256;
-    c.height = 48;
+    const physAspect = Math.max(1, barW / Math.max(0.015, barD));
+    const H = 64;
+    const W = Math.min(2048, Math.max(128, Math.round(H * physAspect)));
+    c.width = W;
+    c.height = H;
     const g = c.getContext('2d');
     g.fillStyle = bgHex || '#cccccc';
-    g.fillRect(0, 0, c.width, c.height);
+    g.fillRect(0, 0, W, H);
 
     // Subtle top highlight / selection border
     g.fillStyle = isSelected ? 'rgba(255,220,130,0.45)' : 'rgba(255,255,255,0.16)';
-    g.fillRect(0, 0, c.width, 6);
+    g.fillRect(0, 0, W, 6);
     g.fillStyle = 'rgba(0,0,0,0.22)';
-    g.fillRect(0, c.height - 5, c.width, 5);
+    g.fillRect(0, H - 5, W, 5);
 
     if (label) {
-      // Pick dark or light ink based on background luminance
       const hex = (bgHex || '#cccccc').replace('#', '');
       const r = parseInt(hex.slice(0, 2), 16) || 180;
       const gr = parseInt(hex.slice(2, 4), 16) || 180;
       const b = parseInt(hex.slice(4, 6), 16) || 180;
       const lum = 0.299 * r + 0.587 * gr + 0.114 * b;
+      const scaleX = (W / H) / physAspect;
+
+      g.save();
+      g.translate(W / 2, H / 2 + 1);
+      g.scale(scaleX, 1);
       g.fillStyle = lum > 142 ? '#1a1917' : '#ffffff';
-      g.font = 'bold 26px "JetBrains Mono", monospace';
+      g.font = '800 38px "JetBrains Mono", monospace';
       g.textAlign = 'center';
       g.textBaseline = 'middle';
-      g.fillText(label, c.width / 2, c.height / 2 + 1);
+      g.fillText(label, 0, 0);
+      g.restore();
     }
 
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
+    tex.anisotropy = Math.min(16, this.renderer.capabilities.getMaxAnisotropy() || 8);
     return tex;
   }
 
@@ -995,7 +1003,7 @@ export class CoreScene {
           let mat;
           if (isLogged && w >= 0.07) {
             const tag = `${meta.s}${iv.qual || ''}`;
-            const tex = this.makeIntervalBarTexture(tag, meta.col || '#ccc', isSel);
+            const tex = this.makeIntervalBarTexture(tag, meta.col || '#ccc', isSel, barW, barD);
             mat = new THREE.MeshStandardMaterial({
               map: tex,
               emissive: isSel ? new THREE.Color(0x3a1c0e) : new THREE.Color(0x000000),
