@@ -500,8 +500,9 @@ function loadSession(holeId) {
   state.redoStack = [];
   updateUndoButtons();
 
-  // For the Mock All-Facies Atlas, pre-populate labeled intervals so every facies badge shows on the bench!
+  // For the Mock All-Facies Atlas, pre-populate all facies; for real holes, restore saved log or auto-log by default!
   let restoredCount = 0;
+  let autoLoggedCount = 0;
   if (state.dataset.isMockAll) {
     state.intervals = state.dataset.truth.map(t => ({
       top: t.top,
@@ -517,14 +518,20 @@ function loadSession(holeId) {
       state.intervals = saved;
       restoredCount = saved.filter(iv => iv.code && iv.code !== 'UNLOGGED').length;
     } else {
-      state.intervals = [{
-        top: state.dataset.zStart,
-        base: state.dataset.zEnd,
-        code: 'UNLOGGED',
-        qual: '',
-        bitumen: '',
-        desc: ''
-      }];
+      const autoPicked = autoLogFromCurves(state.dataset);
+      if (autoPicked.length) {
+        state.intervals = autoPicked;
+        autoLoggedCount = autoPicked.length;
+      } else {
+        state.intervals = [{
+          top: state.dataset.zStart,
+          base: state.dataset.zEnd,
+          code: 'UNLOGGED',
+          qual: '',
+          bitumen: '',
+          desc: ''
+        }];
+      }
     }
   }
   state.selectedInterval = 0;
@@ -536,9 +543,12 @@ function loadSession(holeId) {
   rebuildSetJumpDropdown();
   switchSet(state.setIndex);
   setTool(state.dataset.isMockAll ? 'pan' : 'cut');
+  const dispName = info.displayName || info.id;
   toast(restoredCount
-    ? `${info.id}: Restored ${restoredCount} saved interval${restoredCount === 1 ? '' : 's'}`
-    : `${info.id}: ${state.dataset.tubes.length} tubes (${state.dataset.zStart.toFixed(1)} - ${state.dataset.zEnd.toFixed(1)} m)`);
+    ? `${dispName}: Restored ${restoredCount} saved interval${restoredCount === 1 ? '' : 's'}`
+    : autoLoggedCount
+      ? `${dispName}: Auto-logged ${autoLoggedCount} intervals (${state.dataset.zStart.toFixed(1)} - ${state.dataset.zEnd.toFixed(1)} m)`
+      : `${dispName}: ${state.dataset.tubes.length} tubes (${state.dataset.zStart.toFixed(1)} - ${state.dataset.zEnd.toFixed(1)} m)`);
 }
 
 function switchSet(setIdx, forceActiveTube = null) {
@@ -588,29 +598,6 @@ function updateTubeBar() {
   const nSets = totalSets();
   $('#prevSet').disabled = state.setIndex === 0;
   $('#nextSet').disabled = state.setIndex >= nSets - 1;
-
-  const slotsBox = $('#tubeSlots');
-  slotsBox.innerHTML = '';
-  vis.forEach(t => {
-    const isAct = t.index === state.activeTubeIndex;
-    const isPrep = state.preppedView || t.lidRemoved;
-    const cutPct = isPrep ? 100 : Math.round(((t.cutLeft + t.cutRight) / 2) * 100);
-    const scrPct = state.preppedView ? 100 : Math.round(t.scrapeProgress * 100);
-    const donePrep = isPrep && scrPct >= 75;
-    const pill = document.createElement('span');
-    pill.className = 'pill' + (donePrep ? ' done' : '') + (isAct ? ' active-slot' : '');
-    const recStr = (typeof t.recoveryPct === 'number' && t.recoveryPct < 99) ? ` · Rec ${t.recoveryPct}%` : '';
-    pill.textContent = `T${t.index + 1}: ${isPrep ? `${scrPct}%` : `Cut ${cutPct}%`}${recStr}`;
-    pill.title = `Tube ${t.index + 1} (${t.top.toFixed(2)} - ${t.base.toFixed(2)} m${recStr})`;
-    pill.addEventListener('click', () => {
-      state.activeTubeIndex = t.index;
-      coreScene.setActiveTube(t.index);
-      updateTubeBar();
-      updateHudReadout();
-      redrawGeophysics();
-    });
-    slotsBox.appendChild(pill);
-  });
 }
 
 function updateHudReadout() {

@@ -218,12 +218,13 @@ export function renderDebriefCanvas(canvas, dataset, userIntervals, z0Override =
 
 export function exportLogCsv(dataset, userIntervals, openGroundStyle = false) {
   const esc = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+  const holeName = dataset.hole.displayName || dataset.hole.id;
   let rows;
   if (openGroundStyle) {
     rows = [
       ['Location ID', 'Depth Top', 'Depth Base', 'Geology Code', 'Geology Code2', 'Description'],
       ...userIntervals.map(iv => [
-        dataset.hole.id,
+        holeName,
         iv.top.toFixed(2),
         iv.base.toFixed(2),
         iv.code === 'UNLOGGED' ? '' : iv.code + (iv.qual || ''),
@@ -235,7 +236,7 @@ export function exportLogCsv(dataset, userIntervals, openGroundStyle = false) {
     rows = [
       ['Hole_ID', 'Top_m', 'Base_m', 'Facies', 'Qualifier', 'Bitumen', 'Description'],
       ...userIntervals.map(iv => [
-        dataset.hole.id,
+        holeName,
         iv.top.toFixed(2),
         iv.base.toFixed(2),
         iv.code,
@@ -251,7 +252,7 @@ export function exportLogCsv(dataset, userIntervals, openGroundStyle = false) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${dataset.hole.id}_${openGroundStyle ? 'OpenGround' : 'core_log'}.csv`;
+  a.download = `${holeName.replace(/\s+/g, '_')}_${openGroundStyle ? 'OpenGround' : 'core_log'}.csv`;
   document.body.appendChild(a);
   a.click();
   a.remove();

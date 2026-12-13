@@ -49,6 +49,7 @@ export function getHoleQuickSummary(holeInfo, customStore = null) {
   const tops = getFormationTops({ truth, scheme: holeInfo.scheme });
   return {
     id: holeInfo.id,
+    displayName: holeInfo.displayName || holeInfo.id,
     label: holeInfo.label,
     scheme: holeInfo.scheme,
     isMockAll: !!holeInfo.isMockAll,
@@ -181,6 +182,19 @@ export function getAvailableHoles() {
     if (ia >= 0) return -1;
     if (ib >= 0) return 1;
     return a.id.localeCompare(b.id);
+  });
+
+  // Assign clean anonymized display names (Example 1, Example 2, ...) to all built-in boreholes
+  let exNum = 1;
+  holes.forEach(h => {
+    if (h.isMockAll) {
+      h.displayName = h.scheme === 'syncrude' ? 'All Syncrude Facies' : 'All Suncor Facies';
+      h.label = `[Atlas] ${h.displayName}`;
+    } else {
+      const name = `Example ${exNum++}`;
+      h.displayName = name;
+      h.label = `${name} (${h.scheme === 'syncrude' ? 'Syncrude' : 'Suncor'})`;
+    }
   });
   return holes;
 }

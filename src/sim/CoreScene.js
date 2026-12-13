@@ -660,7 +660,7 @@ export class CoreScene {
     const seamHitMeshes = [];
 
     if (!tube.lidRemoved) {
-      const labelCanvas = generatePvcLabelCanvas(dataset.hole.id, tube);
+      const labelCanvas = generatePvcLabelCanvas(dataset.hole.displayName || dataset.hole.id, tube);
       const labelTex = new THREE.CanvasTexture(labelCanvas);
       labelTex.colorSpace = THREE.SRGBColorSpace;
       labelTex.anisotropy = 4;
@@ -878,7 +878,13 @@ export class CoreScene {
 
   setLoupe(on) {
     this.loupeEnabled = !!on;
-    if (!this.loupeEnabled) renderOpticalLoupe(this.renderer.domElement, null, false);
+    if (this.loupeEnabled) {
+      if (this.toolMeshGroup) this.toolMeshGroup.visible = false;
+      if (this.depthCursor) this.depthCursor.visible = false;
+      if (this.rangeHairline) this.rangeHairline.visible = false;
+    } else {
+      renderOpticalLoupe(this.renderer.domElement, null, false);
+    }
   }
 
   renderLoupe() {
@@ -1365,7 +1371,12 @@ export class CoreScene {
       const frac = Math.max(0, Math.min(1, (pt.x + L / 2) / L));
       const depth = +(slot.tube.top + frac * L).toFixed(2);
 
-      if (this.tool === 'range' && !this.spacePanning) {
+      if (this.loupeEnabled) {
+        // Keep Hand Lens view 100% unobstructed (hide 3D tool mesh, ring cursor, and hairline)
+        this.depthCursor.visible = false;
+        if (this.rangeHairline) this.rangeHairline.visible = false;
+        this.toolMeshGroup.visible = false;
+      } else if (this.tool === 'range' && !this.spacePanning) {
         const snapped = this.snapDepth(depth, false);
         const sx = (snapped - slot.tube.top) - L / 2;
         this.rangeHairline.visible = true;
@@ -1378,7 +1389,7 @@ export class CoreScene {
       }
       this.inspectLight.position.set(pt.x, 0.24, slot.zRow + 0.14);
 
-      if (!this.spacePanning && (this.tool === 'cut' || this.tool === 'scrape' || this.tool === 'poke')) {
+      if (!this.loupeEnabled && !this.spacePanning && (this.tool === 'cut' || this.tool === 'scrape' || this.tool === 'poke')) {
         this.toolMeshGroup.visible = true;
         this.toolMeshGroup.position.copy(pt);
         if (this.tool === 'scrape') {

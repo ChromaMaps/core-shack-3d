@@ -15,7 +15,7 @@ export function renderOpticalLoupe(domElement, pointerPx, enabled) {
   const dprX = domElement.width / Math.max(1, rect.width);
   const dprY = domElement.height / Math.max(1, rect.height);
   const size = 168;
-  const zoom = 3.4;
+  const zoom = 2.6;
 
   if (cv.width !== size || cv.height !== size) {
     cv.width = size;
@@ -35,6 +35,7 @@ export function renderOpticalLoupe(domElement, pointerPx, enabled) {
   g.fillStyle = '#141518';
   g.fillRect(0, 0, size, size);
   g.imageSmoothingEnabled = true;
+  g.imageSmoothingQuality = 'high';
   g.drawImage(domElement, sx, sy, srcW, srcH, 0, 0, size, size);
 
   // Geological reticle crosshair

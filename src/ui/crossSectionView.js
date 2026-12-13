@@ -146,11 +146,12 @@ export class CrossSectionView {
       const row = document.createElement('div');
       row.className = 'sec-hrow' + (checked ? ' on' : '');
       const elev = h.loc ? `${h.loc.z.toFixed(1)}m` : 'No loc';
+      const disp = h.displayName || h.id;
       row.innerHTML = `
         <input type="checkbox" ${checked ? 'checked' : ''} />
         <div class="sec-hinfo">
-          <div class="sec-hid">${h.id}</div>
-          <div class="sec-hmeta">${h.scheme === 'syncrude' ? 'Syncrude' : 'Fort Hills'} · ${elev}</div>
+          <div class="sec-hid">${disp}</div>
+          <div class="sec-hmeta">${h.scheme === 'syncrude' ? 'Syncrude' : 'Suncor'} · ${elev}</div>
         </div>
         ${checked ? `
           <div class="sec-arrows">
@@ -382,9 +383,9 @@ export class CrossSectionView {
 
       // Hole title header
       g.fillStyle = '#1f1e1d';
-      g.font = '700 10.5px "JetBrains Mono", monospace';
+      g.font = '700 11px "JetBrains Mono", monospace';
       g.textAlign = 'center';
-      g.fillText(h.id, cx, 24);
+      g.fillText(h.displayName || h.id, cx, 24);
       g.fillStyle = '#6b6a63';
       g.font = '400 9.5px "JetBrains Mono", monospace';
       const elStr = h.loc ? `EL ${h.loc.z.toFixed(1)}m · ` : '';

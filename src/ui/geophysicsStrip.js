@@ -94,9 +94,9 @@ export function renderGeophysicsStrip(canvas, dataset, visibleTubes, activeTube,
   const { zMin, zMax, rackTop, rackBase } = computeGeophysWindow(visibleTubes, bodyH, opts);
   const yOf = (z) => headH + ((z - zMin) / (zMax - zMin)) * bodyH;
 
-  // Track layout: Depth | Your Core Strip | GR | DEN/NPHI | RES
-  const depthW = 42;
-  const coreW = 24;
+  // Track layout: Depth | Auto/Core Log Strip | GR | DEN/NPHI | RES
+  const depthW = 40;
+  const coreW = 36;
   const xStart = depthW + coreW;
   const rem = W - xStart - 4;
   const t1 = [xStart, xStart + rem * 0.29];
@@ -148,18 +148,30 @@ export function renderGeophysicsStrip(canvas, dataset, visibleTubes, activeTube,
     g.fillRect(xStart, y0, W - xStart - 4, y1 - y0);
   });
 
-  // Draw user's logged core intervals in the slim LOG strip
+  // Draw user/auto-logged core intervals in the LOG strip with crisp facies codes
   if (userIntervals) {
     userIntervals.forEach(iv => {
       const a = Math.max(zMin, iv.top), b = Math.min(zMax, iv.base);
       if (b <= a) return;
-      const y0 = yOf(a), y1 = yOf(b);
+      const y0 = yOf(a), y1 = yOf(b), bh = Math.max(1, y1 - y0);
       const meta = getFaciesMeta(iv.code, dataset.scheme);
       g.fillStyle = iv.code === 'UNLOGGED' ? '#f3f1ea' : (meta.col || '#ccc');
-      g.fillRect(depthW + 1, y0, coreW - 2, Math.max(1, y1 - y0));
+      g.fillRect(depthW + 1, y0, coreW - 2, bh);
       g.strokeStyle = 'rgba(0,0,0,0.22)';
       g.lineWidth = 0.6;
-      g.strokeRect(depthW + 1, y0, coreW - 2, Math.max(1, y1 - y0));
+      g.strokeRect(depthW + 1, y0, coreW - 2, bh);
+
+      if (bh >= 11 && iv.code && iv.code !== 'UNLOGGED') {
+        const hex = (meta.col || '#cccccc').replace('#', '');
+        const r = parseInt(hex.slice(0, 2), 16) || 200;
+        const gr = parseInt(hex.slice(2, 4), 16) || 200;
+        const bl = parseInt(hex.slice(4, 6), 16) || 200;
+        const lum = 0.299 * r + 0.587 * gr + 0.114 * bl;
+        g.fillStyle = lum > 138 ? '#181715' : '#ffffff';
+        g.font = '700 8.5px "JetBrains Mono", monospace';
+        g.textAlign = 'center';
+        g.fillText(`${meta.s || iv.code}${iv.qual || ''}`, depthW + coreW / 2, y0 + bh / 2 + 3);
+      }
     });
   }
 

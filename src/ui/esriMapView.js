@@ -255,7 +255,7 @@ export class EsriMapView {
       const g = mk('g', { class: 'map-collar', style: 'cursor:pointer' });
       const circle = mk('circle', { cx: 0, cy: 0, r: 5.5, stroke: '#141518', 'stroke-width': 2 });
       const txt = mk('text', { x: 10, y: 4, class: 'map-lab' });
-      txt.textContent = `${h.id} (${h.loc.z.toFixed(0)}m)`;
+      txt.textContent = `${h.displayName || h.id} (${h.loc.z.toFixed(0)}m)`;
       g.append(circle, txt);
       g.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -272,11 +272,12 @@ export class EsriMapView {
       .map(([k, d]) => `${k}: ${d.toFixed(1)}m`)
       .join(' · ');
     const td = isFinite(h.zEnd) ? h.zEnd : (h.dataset ? h.dataset.zEnd : 0);
+    const disp = h.displayName || h.id;
     this.cardEl.innerHTML = `
       <div class="mhc-head">
         <div>
-          <div class="mhc-id">${h.id}</div>
-          <div class="mhc-sub">${h.scheme === 'syncrude' ? 'Syncrude' : 'Fort Hills'} · EL ${h.loc.z.toFixed(1)} m ASL · TD ${td.toFixed(1)} m</div>
+          <div class="mhc-id">${disp}</div>
+          <div class="mhc-sub">${h.scheme === 'syncrude' ? 'Syncrude' : 'Suncor'} · EL ${h.loc.z.toFixed(1)} m ASL · TD ${td.toFixed(1)} m</div>
         </div>
         <button class="mini-x" id="mhcClose">x</button>
       </div>
