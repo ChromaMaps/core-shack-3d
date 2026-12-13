@@ -55,6 +55,7 @@ export class CoreScene {
     this.controls.minDistance = 0.14;
     this.controls.maxDistance = 3.6;
     this.controls.maxPolarAngle = Math.PI * 0.48;
+    this.slots = [];
     this.fitTable();
 
     this.tool = 'cut';
@@ -329,7 +330,7 @@ export class CoreScene {
     const vFovRad = THREE.MathUtils.degToRad(this.camera.fov);
     const vHalfTan = Math.tan(vFovRad / 2);
     const hHalfTan = vHalfTan * aspect;
-    const count = Math.max(1, this.slots.length || 3);
+    const count = Math.max(1, (this.slots && this.slots.length) || 3);
     // Horizontal fit: full 1.50m tube + end caps + frontmost row perspective offset
     const frontOffset = ((count - 1) / 2) * ROW_SPACING;
     const distH = (0.83 / hHalfTan) + Math.max(0.18, frontOffset * 0.92);
