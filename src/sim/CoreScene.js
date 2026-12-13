@@ -678,7 +678,7 @@ export class CoreScene {
       for (let i = 0; i < uvAttr.count; i++) {
         const u = uvAttr.getX(i);
         const v = uvAttr.getY(i);
-        uvAttr.setXY(i, v, u);
+        uvAttr.setXY(i, v, 1 - u);
       }
       pvcTopMesh = new THREE.Mesh(pvcTopGeo, pvcTopMat);
       pvcTopMesh.rotation.z = -Math.PI / 2;

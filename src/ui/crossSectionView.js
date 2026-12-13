@@ -125,7 +125,9 @@ export class CrossSectionView {
     });
 
     this.resizeObs = new ResizeObserver(() => {
-      if (this.active) this.render();
+      if (this.active) {
+        requestAnimationFrame(() => { if (this.active) this.render(); });
+      }
     });
     if (this.scrollEl) this.resizeObs.observe(this.scrollEl);
   }
@@ -267,11 +269,32 @@ export class CrossSectionView {
 
     const yOfV = (v) => headH + (vMax - v) * this.pxPerM;
     const usableW = W - padL - padR - colW;
-    const xCenters = holes.map((_, i) => {
+    const rawX = holes.map((_, i) => {
       if (holes.length === 1) return padL + usableW / 2 + colW / 2;
       const f = (this.spacing === 'true' && totalDist > 1) ? (dists[i] / totalDist) : (i / (holes.length - 1));
       return padL + colW / 2 + f * usableW;
     });
+    // Enforce minimum 122px gap between adjacent hole columns so header labels never overlap
+    const minGap = 122;
+    const xCenters = rawX.slice();
+    for (let i = 1; i < xCenters.length; i++) {
+      if (xCenters[i] - xCenters[i - 1] < minGap) {
+        xCenters[i] = xCenters[i - 1] + minGap;
+      }
+    }
+    const rightMost = xCenters[xCenters.length - 1] + colW / 2 + padR + 40;
+    if (rightMost > W) {
+      const shiftScale = (W - padL - padR - colW) / Math.max(1, xCenters[xCenters.length - 1] - xCenters[0]);
+      if (shiftScale < 1 && holes.length > 1) {
+        // Keep minimum spacing by widening canvas cleanly for horizontal scroll
+        const nextW = Math.ceil(rightMost);
+        this.canvas.width = Math.round(nextW * dpr);
+        this.canvas.style.width = `${nextW}px`;
+        g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        g.fillStyle = '#ffffff';
+        g.fillRect(0, 0, nextW, H);
+      }
+    }
 
     // Horizontal datum grid lines
     const vStep = this.pxPerM >= 6 ? 10 : 20;

@@ -262,7 +262,7 @@ export class EsriMapView {
         this.showHoleCard(h);
       });
       this.svgEl.appendChild(g);
-      this.collarNodes.set(h.id, { g, circle, hole: h });
+      this.collarNodes.set(h.id, { g, circle, txt, hole: h });
     });
   }
 
@@ -374,7 +374,15 @@ export class EsriMapView {
       }
     }
 
-    for (const { g, circle, hole } of this.collarNodes.values()) {
+    // Collision-free label placement (always shows active & section-line labels first, hides overlapping labels at wide zoom)
+    const placedLabels = [];
+    const entries = [...this.collarNodes.values()].sort((a, b) => {
+      const pa = (a.hole.id === this.activeHoleId ? 2 : 0) + (alongIds.has(a.hole.id) ? 1 : 0);
+      const pb = (b.hole.id === this.activeHoleId ? 2 : 0) + (alongIds.has(b.hole.id) ? 1 : 0);
+      return pb - pa;
+    });
+
+    for (const { g, circle, txt, hole } of entries) {
       const p = this.latLonToScreen(hole.loc.lat, hole.loc.lon);
       if (p.x < -80 || p.x > W + 80 || p.y < -40 || p.y > H + 40) {
         g.style.display = 'none';
@@ -386,6 +394,11 @@ export class EsriMapView {
       const inSec = alongIds.has(hole.id);
       circle.setAttribute('r', isAct ? 8 : inSec ? 7 : 5.5);
       circle.setAttribute('fill', isAct ? '#d97757' : inSec ? '#ffd166' : (hole.scheme === 'syncrude' ? '#58a6ff' : '#f0eee8'));
+
+      const lx0 = p.x + 10, ly0 = p.y - 10, lx1 = p.x + 152, ly1 = p.y + 8;
+      const collides = !isAct && placedLabels.some(b => !(lx1 < b[0] || lx0 > b[2] || ly1 < b[1] || ly0 > b[3]));
+      if (txt) txt.style.display = collides ? 'none' : '';
+      if (!collides) placedLabels.push([lx0, ly0, lx1, ly1]);
     }
   }
 }

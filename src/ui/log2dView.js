@@ -240,7 +240,7 @@ export class Log2DView {
     this.resizeObs = new ResizeObserver(() => {
       if (this.active) {
         this._staticDirty = true;
-        this.render();
+        requestAnimationFrame(() => { if (this.active) this.render(); });
       }
     });
     if (this.scrollEl) this.resizeObs.observe(this.scrollEl);

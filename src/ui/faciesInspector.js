@@ -385,6 +385,7 @@ export class FaciesInspector {
 
     const pendingThumbs = [];
 
+    const TRANSPARENT_PX = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
     this.filteredList.forEach(f => {
       const row = document.createElement('div');
       row.className = 'fi-row' + (this.selectedFacies && this.selectedFacies.c === f.c ? ' on' : '');
@@ -394,7 +395,7 @@ export class FaciesInspector {
       const cachedUrl = this.swatchCache.get(cacheKey);
 
       row.innerHTML = `
-        <img class="fi-row-thumb" style="background:${f.col}" ${cachedUrl ? `src="${cachedUrl}"` : ''} alt="${f.s}" />
+        <img class="fi-row-thumb" style="background:${f.col}" src="${cachedUrl || TRANSPARENT_PX}" alt="${f.s}" />
         <div class="fi-row-info">
           <div class="fi-row-top">
             <span class="sw" style="background:${f.col}"></span>

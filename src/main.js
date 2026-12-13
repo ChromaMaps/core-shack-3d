@@ -982,8 +982,8 @@ function wireUI() {
     sp.addEventListener('click', () => setAppView(sp.dataset.view));
   });
 
-  $('#holeSelect').addEventListener('change', (e) => loadSession(e.target.value));
-  $('#setJump').addEventListener('change', (e) => switchSet(parseInt(e.target.value, 10)));
+  $('#holeSelect').addEventListener('change', (e) => { loadSession(e.target.value); e.target.blur(); });
+  $('#setJump').addEventListener('change', (e) => { switchSet(parseInt(e.target.value, 10)); e.target.blur(); });
 
   // File input & global drag-and-drop
   $('#fileOpen').addEventListener('change', (e) => {
@@ -1048,6 +1048,10 @@ function wireUI() {
     pushUndoSnapshot();
     state.intervals = picked;
     state.selectedInterval = 0;
+    if (state.appView === 'log2d' && state.logFilter !== 'all') {
+      state.logFilter = 'all';
+      document.querySelectorAll('#logFilterSeg span').forEach(x => x.classList.toggle('on', x.dataset.f === 'all'));
+    }
     saveIntervalsToStorage();
     renderIntervalList();
     renderEditor();
@@ -1208,6 +1212,7 @@ function wireUI() {
     const targetSet = Math.floor(state.activeTubeIndex / n);
     rebuildSetJumpDropdown();
     switchSet(targetSet, state.activeTubeIndex);
+    e.target.blur();
   });
   $('#btnPreppedToggle').addEventListener('click', () => {
     state.preppedView = !state.preppedView;
